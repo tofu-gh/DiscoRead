@@ -21,7 +21,7 @@ import (
 )
 
 const (
-	Version         = "0.1.3"
+	Version         = "0.1.4"
 	IdleTimeout     = 10 * time.Minute
 	maxPairFailures = 5
 )

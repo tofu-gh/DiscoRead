@@ -1,13 +1,19 @@
-Beta. DiscoRead can now update itself.
+Beta. The helper can now run in the background.
 
 ### New
 
-- **Plugin updates:** once a day, when Wi‑Fi is already on, the plugin checks for a newer version and asks before updating. It downloads and checks the new files, replaces the old ones, then offers to restart KOReader. You can also check any time under **Tools ▸ Discord status ▸ Check for updates**, and turn off the daily check in the same menu.
-- **Helper updates:** each time the helper starts in a window, it checks for a newer version and asks **Update now? [Y/n]**. It verifies the download against this release's checksums before replacing itself. Run it with `-update` to update on demand, or `-no-update-check` to skip the check.
+- **Run in the background:** run the helper once with `-install`. It copies itself to a permanent place and starts without a window whenever you log in. On Mac and Linux it also restarts if it stops. You can close the window and delete the downloaded copy. Setup step 5 in the README walks through it.
+- **`-code`** shows the pairing code of the helper running in the background, for pairing another e-reader.
+- **`-uninstall`** stops running in the background. Your pairings are kept.
+- In the background, the helper installs updates by itself, checking once a day.
 
-### Updating to 0.1.3
+### Fixes
 
-Earlier versions can't update themselves, so update by hand one last time: replace the `discoread.koplugin` folder on your e-reader and restart KOReader, and replace the helper on your computer. Your pairing is kept. From now on, updates come to you.
+- The helper no longer asks questions when nobody can answer them, for example when it's started at login.
+
+### Updating
+
+If you have 0.1.3, the plugin and helper offer this update themselves. From 0.1.2 or earlier, replace the `discoread.koplugin` folder on your e-reader and the helper on your computer by hand. Your pairing is kept.
 
 ### Downloads
 

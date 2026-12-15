@@ -15,7 +15,7 @@ local logger = require("logger")
 local _ = require("gettext")
 local T = require("ffi/util").template
 
-local VERSION = "0.1.3"
+local VERSION = "0.1.4"
 local REPO = "tofu-gh/DiscoRead"
 local UPDATE_CHECK_INTERVAL = 24 * 60 * 60
 

@@ -53,10 +53,24 @@ func TailscaleAddresses() []string {
 	return out
 }
 
+// isInteractive reports whether a person can answer questions: stdin is a
+// terminal, not /dev/null (which is also a character device).
 func isInteractive() bool {
+	if runningInBackground {
+		return false
+	}
 	info, err := os.Stdin.Stat()
-	return err == nil && info.Mode()&os.ModeCharDevice != 0
+	if err != nil || info.Mode()&os.ModeCharDevice == 0 {
+		return false
+	}
+	if null, err := os.Stat(os.DevNull); err == nil && os.SameFile(info, null) {
+		return false
+	}
+	return true
 }
+
+// background is set by -background: no questions are asked.
+var runningInBackground bool
 
 // AskRemote asks once, on first run in a terminal, for the optional
 // away-from-home address. An empty answer skips it.

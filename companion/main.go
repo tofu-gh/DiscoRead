@@ -10,6 +10,8 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -27,8 +29,31 @@ func main() {
 	setup := flag.Bool("setup", false, "ask for the away-from-home address again")
 	update := flag.Bool("update", false, "install the newest DiscoRead, if there is one")
 	noUpdateCheck := flag.Bool("no-update-check", false, "don't check GitHub for a newer DiscoRead at startup")
+	install := flag.Bool("install", false, "run DiscoRead in the background, starting at login")
+	uninstall := flag.Bool("uninstall", false, "stop running DiscoRead in the background")
+	showCode := flag.Bool("code", false, "show the pairing code of the DiscoRead running in the background")
+	background := flag.Bool("background", false, "run without a window (used by -install)")
 	flag.Parse()
 	log.SetFlags(log.Ltime)
+
+	if *uninstall {
+		if err := Uninstall(os.Stdout); err != nil {
+			fmt.Printf("Couldn't stop background running: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
+	if *showCode {
+		if err := ShowCode(*port, os.Stdout); err != nil {
+			fmt.Println(err)
+			os.Exit(1)
+		}
+		return
+	}
+	if *background {
+		runningInBackground = true
+		startBackground()
+	}
 
 	cfgPath := configPath()
 	cfg := loadConfig(cfgPath)
@@ -52,6 +77,8 @@ func main() {
 		} else if installAndReport(updater, r, os.Stdout) {
 			restartOrExit(updater.Exe)
 		}
+	case !*noUpdateCheck && *background:
+		go autoUpdate(updater)
 	case !*noUpdateCheck && isInteractive():
 		if r, err := updater.LatestWithin(5 * time.Second); err == nil && OfferUpdate(updater, r, true, os.Stdin, os.Stdout) {
 			restartOrExit(updater.Exe)
@@ -86,6 +113,28 @@ func main() {
 		_ = cfg.save(cfgPath)
 	}
 
+	if *install {
+		fmt.Printf("Setting up DiscoRead %s to run in the background.\n", Version)
+	} else {
+		fmt.Printf("DiscoRead %s — keep this window open while you read.\n", Version)
+	}
+
+	// First run in a terminal: ask once for the optional away-from-home address.
+	if (*setup || (!cfg.Asked && cfg.Remote == "")) && isInteractive() {
+		cfg.Remote = AskRemote(os.Stdin, os.Stdout, *port, TailscaleAddresses())
+		cfg.Asked = true
+		_ = cfg.save(cfgPath)
+	}
+
+	if *install {
+		if err := Install(*port, os.Stdout); err != nil {
+			fmt.Printf("\nCouldn't set up background running: %v\n", err)
+			waitBeforeExit()
+			os.Exit(1)
+		}
+		return
+	}
+
 	// Claim the port first: a pairing code is useless if the helper can't run.
 	listener, err := net.Listen("tcp4", fmt.Sprintf(":%d", *port))
 	if err != nil {
@@ -96,17 +145,9 @@ func main() {
 		os.Exit(1)
 	}
 
-	fmt.Printf("DiscoRead %s — keep this window open while you read.\n", Version)
-
-	// First run in a terminal: ask once for the optional away-from-home address.
-	if (*setup || (!cfg.Asked && cfg.Remote == "")) && isInteractive() {
-		cfg.Remote = AskRemote(os.Stdin, os.Stdout, *port, TailscaleAddresses())
-		cfg.Asked = true
-		_ = cfg.save(cfgPath)
-	}
-
 	addresses := LANAddresses()
-	showCode := func(code string) {
+	printCode := func(code string) {
+		saveCode(code) // for discoread -code
 		fmt.Println()
 		fmt.Println("  ┌──────────────────────────────────────────────┐")
 		fmt.Printf("  │  Pairing code: %-30s│\n", code)
@@ -126,7 +167,7 @@ func main() {
 	}
 
 	discord := NewDiscord(id)
-	server := NewServer(discord, NewCoverFinder(), cfgPath, cfg, showCode)
+	server := NewServer(discord, NewCoverFinder(), cfgPath, cfg, printCode)
 	server.AllowLocalPairing = *localPairing
 	if len(cfg.Devices) > 0 {
 		fmt.Printf("Paired e-readers: %d\n", len(cfg.Devices))
@@ -173,5 +214,41 @@ func restartOrExit(exe string) {
 		fmt.Printf("  Couldn't restart (%v). Open DiscoRead again.\n", err)
 		waitBeforeExit()
 		os.Exit(0)
+	}
+}
+
+// startBackground runs without a window: on Windows the console closes, and
+// output goes to the log file (launchd on macOS already sends it there).
+func startBackground() {
+	detachConsole()
+	if runtime.GOOS == "darwin" {
+		return
+	}
+	path := logPath(runtime.GOOS)
+	_ = os.MkdirAll(filepath.Dir(path), 0o700)
+	if info, err := os.Stat(path); err == nil && info.Size() > 5<<20 {
+		_ = os.Rename(path, path+".1") // keep the log small
+	}
+	if f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); err == nil {
+		os.Stdout, os.Stderr = f, f
+		log.SetOutput(f)
+	}
+}
+
+// autoUpdate installs new releases by itself while running in the background,
+// where nobody is there to answer "Update now?".
+func autoUpdate(u *Updater) {
+	time.Sleep(time.Minute)
+	for {
+		if r, err := u.Latest(); err == nil && NewerVersion(r.Tag, Version) {
+			log.Printf("Installing DiscoRead %s…", strings.TrimPrefix(r.Tag, "v"))
+			if err := u.Install(r); err != nil {
+				log.Printf("Update failed: %v", err)
+			} else if err := restart(u.Exe); err != nil {
+				log.Printf("Updated; restarting failed (%v). Exiting so the system restarts DiscoRead.", err)
+				os.Exit(0)
+			}
+		}
+		time.Sleep(24 * time.Hour)
 	}
 }

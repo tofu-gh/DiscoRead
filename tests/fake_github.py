@@ -1,5 +1,5 @@
 """Fake GitHub for the plugin updater: releases, a contents listing, and raw files."""
-import json, sys
+import json, re, sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import urlparse, parse_qs
 
@@ -7,7 +7,7 @@ port, plugin_dir, mode_file = int(sys.argv[1]), sys.argv[2], sys.argv[3]
 base = f"http://127.0.0.1:{port}"
 
 def plugin_files():
-    main = open(f"{plugin_dir}/main.lua").read().replace('local VERSION = "0.1.3"', 'local VERSION = "0.2.0"')
+    main = re.sub(r'local VERSION = "[^"]*"', 'local VERSION = "0.2.0"', open(f"{plugin_dir}/main.lua").read())
     if open(mode_file).read().strip() == "broken":
         main = "this is not ( valid lua"
     return {"main.lua": main, "_meta.lua": open(f"{plugin_dir}/_meta.lua").read()}

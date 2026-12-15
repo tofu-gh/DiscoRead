@@ -35,6 +35,7 @@ Follow the steps in order. Where a step asks a question, your answer says which 
 2. [Start the helper on your computer](#step-2-start-the-helper-on-your-computer)
 3. [Pair them](#step-3-pair-them)
 4. [Optional: reading away from home](#step-4-optional-reading-away-from-home)
+5. [Optional: running in the background](#step-5-optional-running-in-the-background)
 
 ### Step 1: Install the plugin on your e-reader
 
@@ -115,7 +116,7 @@ If you prefer Terminal, this approves and starts it in one go:
 xattr -d com.apple.quarantine ~/Downloads/discoread && ~/Downloads/discoread
 ```
 
-To start the helper automatically, add `discoread` under **System Settings ▸ General ▸ Login Items ▸ Open at Login**.
+To run the helper without a window, starting by itself when you log in, see [Step 5](#step-5-optional-running-in-the-background).
 
 #### 2b. Windows
 
@@ -134,7 +135,7 @@ The first time the helper starts, it asks for an optional **away-from-home addre
 
 **What does the helper window show?**
 
-- **A 4-digit pairing code and an address:** keep the window open while you read, because closing it stops your status. Go to [Step 3](#step-3-pair-them).
+- **A 4-digit pairing code and an address:** keep the window open for now, because closing it stops your status. [Step 5](#step-5-optional-running-in-the-background) can run it without a window later. Go to [Step 3](#step-3-pair-them).
 - **"Port 7732 is already in use":** another copy of DiscoRead, or another program, is running. Close it, then open the helper again.
 
 ### Step 3: Pair them
@@ -163,7 +164,7 @@ Your status updates while the e-reader is on the same Wi‑Fi as the computer. W
 
 **Do you want your status to update away from home?**
 
-- **No:** you're done.
+- **No:** go to [Step 5](#step-5-optional-running-in-the-background).
 - **Yes, and my e-reader runs Android or BOOX:** go to [4a](#4a-tailscale-on-the-e-reader). Nothing is exposed to the internet.
 - **Yes, and I have a Kobo, Kindle or PocketBook:** they have no official Tailscale app, so go to [4b](#4b-tailscale-funnel).
 
@@ -180,7 +181,7 @@ You've already paired at home, which matters: for safety, pairing never works ov
 2. In the Tailscale app on the e-reader, find your computer's name or address, such as `my-mac` or `100.101.102.103`.
 3. Enter it as the away-from-home address, such as `my-mac` or `100.101.102.103`. The port is added for you.
 
-You're done.
+Go to [Step 5](#step-5-optional-running-in-the-background).
 
 #### 4b. Tailscale Funnel
 
@@ -198,13 +199,42 @@ Funnel gives the helper a public HTTPS address, so the e-reader needs no Tailsca
    The first time, Tailscale walks you through turning on HTTPS and Funnel for your account. It then shows your address, such as `https://my-mac.tail1234.ts.net`.
 3. Enter that `https://…ts.net` address as the away-from-home address.
 
-You're done.
+Go to [Step 5](#step-5-optional-running-in-the-background).
 
 To turn Funnel off:
 
 ```sh
 tailscale funnel --https=443 off
 ```
+
+### Step 5 (optional): Running in the background
+
+While the helper runs in a window, closing that window stops your status.
+
+**Do you want DiscoRead to run without a window, and start by itself when you log in?**
+
+- **No:** you're done. Keep the helper window open while you read.
+- **Yes:** follow the steps below.
+
+1. Close the helper window.
+2. Run the helper once with `-install`. **Which computer do you have?**
+   - **Mac:** open **Terminal** (in Applications ▸ Utilities). Drag the `discoread` file into the Terminal window, type a space and `-install` after it, then press Return.
+   - **Windows:** open **Command Prompt**. Drag the `.exe` into the window, type a space and `-install` after it, then press Enter.
+   - **Linux:** in the folder where you unzipped it, run `./discoread -install`.
+3. The helper copies itself to a permanent place, starts in the background, and shows your pairing code. You can close the window and delete the copy you downloaded.
+
+You're done. From now on, DiscoRead starts when you log in. It also restarts if it stops, except on Windows, and installs updates by itself.
+
+**Later on:**
+
+- **To pair another e-reader:** run the installed helper with `-code` to see the pairing code. The install message shows the exact command to copy.
+- **To stop running in the background:** run the installed helper with `-uninstall`. Your pairings are kept.
+
+| System | Installed helper | Started by | Log |
+|---|---|---|---|
+| Mac | `~/Library/Application Support/DiscoRead/discoread` | a LaunchAgent | `~/Library/Logs/DiscoRead.log` |
+| Windows | `%LOCALAPPDATA%\DiscoRead\discoread.exe` | a startup entry | `%APPDATA%\DiscoRead\discoread.log` |
+| Linux | `~/.local/bin/discoread` | a systemd user service | `~/.config/DiscoRead/discoread.log` |
 
 ## Settings
 
@@ -223,7 +253,7 @@ To unpair every e-reader from the computer, run the helper once with `-forget-de
 Both parts update themselves from this repository's releases, betas included.
 
 - **Plugin:** once a day, when Wi‑Fi is already on, KOReader checks for a newer version and asks before updating. It downloads the new files, checks them, replaces the old ones, then offers to restart KOReader. To check now, go to **Tools ▸ Discord status ▸ Check for updates**. To stop the daily check, turn off **Check for updates automatically** in the same menu.
-- **Helper:** each time it starts in a window, it checks for a newer version and asks **Update now? [Y/n]**. It verifies the download against the release's checksums, replaces itself and restarts. To update on demand, run it with `-update`. When it runs at login without a window, it only notes the new version in its output.
+- **Helper:** each time it starts in a window, it checks for a newer version and asks **Update now? [Y/n]**. It verifies the download against the release's checksums, replaces itself and restarts. To update on demand, run it with `-update`. When it [runs in the background](#step-5-optional-running-in-the-background), it installs updates by itself, checking once a day.
 
 Update both parts when you can. Your pairing and settings are kept.
 
@@ -231,7 +261,7 @@ Update both parts when you can. Your pairing and settings are kept.
 
 - The plugin sends the title, authors, ISBN and progress only to the helper on your own network. Apart from checking GitHub for updates, it contacts no other server.
 - The helper looks up covers on Open Library and Apple Books. Covers are shown through the wsrv.nl image proxy, which pads them to Discord's square frame.
-- The plugin and helper each check GitHub for updates: the plugin at most once a day, the helper when it starts. They send nothing about you or your reading.
+- The plugin and helper each check GitHub for updates: the plugin at most once a day, the helper when it starts and, in the background, once a day. They send nothing about you or your reading.
 - The plugin never turns on Wi‑Fi by itself. It sends at most one update every 30 seconds while you turn pages, and backs off for 5 minutes if the computer isn't reachable.
 - Pairing tokens are stored as hashes in the helper's settings file:
   - Windows: `%AppData%\DiscoRead\config.json`
@@ -269,6 +299,9 @@ Helper options:
 
 | Option | What it does |
 |---|---|
+| `-install` | Runs DiscoRead in the background, starting at login. See [Step 5](#step-5-optional-running-in-the-background). |
+| `-uninstall` | Stops running in the background. Pairings are kept. |
+| `-code` | Shows the pairing code of the DiscoRead running in the background. |
 | `-setup` | Asks for the away-from-home address again. |
 | `-update` | Installs the newest version, if there is one. |
 | `-no-update-check` | Doesn't check for a newer version at startup. |
