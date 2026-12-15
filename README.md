@@ -2,7 +2,7 @@
 
 Shows the book you're reading in KOReader, its author, cover and your progress as your Discord status:
 
-> **Playing KOReader**
+> **Playing Reading**
 > Between Two Fires
 > by Christopher Buehlman • 62.4%
 
@@ -72,10 +72,12 @@ To unpair every e-reader from the computer, run the helper once with `-forget-de
 
 ## For maintainers: building a release
 
-The status title ("Playing **KOReader**") comes from a Discord application:
+Users never create a Discord application. The maintainer creates one, once, and its ID is built into every release download. The ID isn't secret: it only tells Discord which name and image to show.
 
-1. Create the application at <https://discord.com/developers/applications> and name it `KOReader`.
-2. Under **Rich Presence ▸ Art Assets**, upload the KOReader logo with the key `koreader`.
+The status title comes from the application's name. Discord adds its own "Playing" in front, because it has no "Reading" activity type. With the application named `Reading`, statuses read "Playing **Reading**".
+
+1. Create the application at <https://discord.com/developers/applications> and name it `Reading`.
+2. Under **Rich Presence ▸ Art Assets**, upload an image with the key `koreader`. It's shown when no cover is found, or when the title is hidden.
 3. Build all six helpers with the application ID baked in:
 
 ```sh
