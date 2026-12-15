@@ -2,11 +2,15 @@
 
 Shows the book you're reading in KOReader, its author, cover and your progress as your Discord status:
 
-<img src="docs/status-card.png" alt="Discord profile card: Playing Reading, Xenos by Dan Abnett, 44.2%, with the book's cover and a reading timer" width="275">
+<p align="center">
+  <img src="docs/status-card.png" alt="Discord profile card: Playing Reading, Xenos by Dan Abnett, 44.2%, with the book's cover and a reading timer" width="275">
+</p>
 
 Your name in Discord's member list and user panel shows the app name too:
 
-<img src="docs/status-bar.png" alt="Discord user panel showing Reading under the user's name" width="354">
+<p align="center">
+  <img src="docs/status-bar.png" alt="Discord user panel showing Reading under the user's name" width="354">
+</p>
 
 It works on every device KOReader runs on: Kobo, Kindle, PocketBook, BOOX and other Android readers, and Linux.
 
