@@ -22,6 +22,8 @@ func main() {
 	port := flag.Int("port", 7732, "port the e-reader connects to")
 	clientID := flag.String("client-id", "", "Discord application ID (optional)")
 	forget := flag.Bool("forget-devices", false, "unpair every e-reader, then exit")
+	remote := flag.String("remote", "", `address for when away from home, such as https://my-mac.tail1234.ts.net ("none" to remove)`)
+	localPairing := flag.Bool("allow-local-pairing", false, "allow pairing KOReader running on this same computer")
 	flag.Parse()
 	log.SetFlags(log.Ltime)
 
@@ -42,8 +44,16 @@ func main() {
 		fmt.Println("Run it with -client-id <your application ID> once; it is remembered after that.")
 		os.Exit(1)
 	}
-	if id != cfg.ClientID {
-		cfg.ClientID = id
+	changed := id != cfg.ClientID
+	cfg.ClientID = id
+	if *remote != "" {
+		cfg.Remote = strings.TrimRight(strings.TrimSpace(*remote), "/")
+		if strings.EqualFold(cfg.Remote, "none") {
+			cfg.Remote = ""
+		}
+		changed = true
+	}
+	if changed {
 		_ = cfg.save(cfgPath)
 	}
 
@@ -57,12 +67,16 @@ func main() {
 		if len(addresses) > 0 {
 			fmt.Printf("  If it is not found automatically, enter: %s\n", addresses[0])
 		}
+		if cfg.Remote != "" {
+			fmt.Printf("  Away from home, e-readers paired here will use: %s\n", cfg.Remote)
+		}
 		fmt.Println()
 	}
 
 	fmt.Printf("DiscoRead %s — keep this window open while you read.\n", Version)
 	discord := NewDiscord(id)
 	server := NewServer(discord, NewCoverFinder(), cfgPath, cfg, showCode)
+	server.AllowLocalPairing = *localPairing
 	if len(cfg.Devices) > 0 {
 		fmt.Printf("Paired e-readers: %d\n", len(cfg.Devices))
 	}

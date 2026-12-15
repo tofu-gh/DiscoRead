@@ -18,6 +18,14 @@ local http = { request = function(req)
   return 1, status, {}, "HTTP"
 end }
 
+-- Stands in for LuaSec: "https://example.ts.net" reaches the local helper.
+https_calls = 0
+local https = { request = function(req)
+  https_calls = https_calls + 1
+  req.url = req.url:gsub("^https://example%.ts%.net", "http://127.0.0.1:17732")
+  return http.request(req)
+end }
+
 local socket = {
   gettime = python.eval("__import__('time').monotonic"),
   udp = function()
@@ -63,7 +71,7 @@ local stubs = {
   ["ffi/util"] = { template = function(s, ...) local a = { ... }; return (s:gsub("%%(%d)", function(i) return tostring(a[tonumber(i)]) end)) end },
   ["ui/network/manager"] = { isOnline = function() return true end, runWhenOnline = function(_, f) f() end },
   socketutil = { set_timeout = function() end, reset_timeout = function() end },
-  json = JSON, ltn12 = ltn12, ["socket.http"] = http, socket = socket,
+  json = JSON, ltn12 = ltn12, ["socket.http"] = http, ["ssl.https"] = https, socket = socket,
 }
 local real_require = require
 require = function(n) if stubs[n] ~= nil then return stubs[n] end return real_require(n) end
@@ -106,6 +114,18 @@ function run_step(step)
     clock = clock + 30; run_due()
   elseif step == "hide" then
     menu("Hide book title and author").callback()
+  elseif step == "away" then
+    -- Away from home: the home address is unreachable, the HTTPS one answers.
+    next_input = "https://example.ts.net"
+    menu("Away-from-home address…").callback({ updateItems = function() end })
+    saved.discoread.server = "http://127.0.0.1:1"
+    plugin.last_sent, plugin.last_percent, plugin.quiet_until = 0, nil, 0
+    pct = 0.0412
+    plugin:sendProgress(true)
+  elseif step == "remote_first" then
+    -- Once the away address worked, it is tried first next time.
+    pct = 0.0431
+    plugin:sendProgress(true)
   elseif step == "close" then
     plugin:onCloseDocument()
   end

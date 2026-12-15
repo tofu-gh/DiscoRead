@@ -13,7 +13,7 @@ discord = subprocess.Popen([sys.executable, os.path.join(root, "tests/fake_disco
 procs.append(discord)
 time.sleep(0.3)
 env = {**os.environ, "TMPDIR": tmp, "XDG_RUNTIME_DIR": "", "XDG_CONFIG_HOME": os.path.join(tmp, "cfg"), "HOME": tmp}
-helper = subprocess.Popen([binary, "-client-id", "123", "-port", "17732"], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+helper = subprocess.Popen([binary, "-client-id", "123", "-port", "17732", "-allow-local-pairing"], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 procs.append(helper)
 out = ""
 while "Pairing code" not in out:
@@ -85,13 +85,23 @@ run("hide")
 a = wait_for(3)
 assert a["details"] == "Reading a book" and a["state"] == "4.0%" and "Abnett" not in json.dumps(a), a
 
+run("away")
+assert lua.eval("saved.discoread.remote") == "https://example.ts.net", lua.eval("saved.discoread.remote")
+a = wait_for(4)
+assert a["state"] == "4.1%", a
+assert lua.eval("saved.discoread.active") == "https://example.ts.net"
+calls = lua.eval("https_calls")
+run("remote_first")
+assert wait_for(5)["state"] == "4.3%"
+assert lua.eval("https_calls") == calls + 1, "the working away address should be tried first"
+
 run("close")
-assert wait_for(4) is None
+assert wait_for(6) is None
 
 # A device the helper has forgotten is told to reconnect, and stops sending.
 subprocess.run([binary, "-forget-devices"], env=env, capture_output=True)
 helper.terminate(); helper.wait()
-helper = subprocess.Popen([binary, "-port", "17732"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+helper = subprocess.Popen([binary, "-port", "17732", "-allow-local-pairing"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 procs.append(helper)
 time.sleep(0.5)
 run("open")
@@ -100,5 +110,13 @@ assert lua.eval("saved.discoread.token") is None
 run("wrongcode")
 assert "not right" in lua.eval("notes[#notes]")
 
+# Pairing through Funnel arrives from localhost and must be refused.
+helper.terminate(); helper.wait()
+helper = subprocess.Popen([binary, "-port", "17732"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+procs.append(helper)
+time.sleep(0.5)
+run("connect")
+assert "connect for the first time on the same Wi‑Fi" in lua.eval("notes[#notes]"), lua.eval("notes[#notes]")
+
 helper.terminate(); discord.terminate()
-print("end-to-end passed: discovery, pairing, status, page turns, hidden title, clear, unpair, wrong code")
+print("end-to-end passed: discovery, pairing, status, page turns, hidden title, Funnel pairing refused, away-from-home fallback over HTTPS, clear, unpair, wrong code")

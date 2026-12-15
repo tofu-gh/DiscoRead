@@ -101,7 +101,10 @@ func setup(t *testing.T) (*fakeDiscord, *Server, *httptest.Server, *string) {
 	d.dial = fake.dial
 	code := new(string)
 	cfgPath := filepath.Join(t.TempDir(), "config.json")
-	s := NewServer(d, covers(t), cfgPath, loadConfig(cfgPath), func(c string) { *code = c })
+	cfg := loadConfig(cfgPath)
+	cfg.Remote = "https://reader-mac.tail1234.ts.net"
+	s := NewServer(d, covers(t), cfgPath, cfg, func(c string) { *code = c })
+	s.AllowLocalPairing = true // httptest connects from localhost
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
 	return fake, s, ts, code
@@ -201,11 +204,13 @@ func TestPairingSurvivesRestartAndBruteForceRotatesCode(t *testing.T) {
 	cfgPath := filepath.Join(t.TempDir(), "config.json")
 	var code string
 	s1 := NewServer(d, nil, cfgPath, loadConfig(cfgPath), func(c string) { code = c })
+	s1.AllowLocalPairing = true
 	ts1 := httptest.NewServer(s1.Handler())
 	token := pair(t, ts1, code)
 	ts1.Close()
 
 	s2 := NewServer(d, nil, cfgPath, loadConfig(cfgPath), func(c string) { code = c })
+	s2.AllowLocalPairing = true
 	ts2 := httptest.NewServer(s2.Handler())
 	defer ts2.Close()
 	if s, _ := post(t, ts2.URL+"/presence", token, PresenceRequest{Title: "x"}); s != 202 {
@@ -259,5 +264,31 @@ func TestDiscoveryReply(t *testing.T) {
 	n, err := conn.Read(buf)
 	if err != nil || !strings.HasPrefix(string(buf[:n]), "DISCOREAD 1 7732 ") {
 		t.Fatalf("bad discovery reply %q %v", buf[:n], err)
+	}
+}
+
+func TestPairingReturnsAwayAddress(t *testing.T) {
+	_, _, ts, code := setup(t)
+	_, out := post(t, ts.URL+"/pair", "", map[string]string{"code": *code})
+	if out["remote"] != "https://reader-mac.tail1234.ts.net" {
+		t.Fatalf("pairing should hand over the away address, got %v", out)
+	}
+}
+
+func TestPairingRefusedThroughFunnelAndInternet(t *testing.T) {
+	_, s, ts, code := setup(t)
+	s.AllowLocalPairing = false // Funnel and Serve arrive from localhost
+	status, out := post(t, ts.URL+"/pair", "", map[string]string{"code": *code})
+	if status != 403 || out["error"] != "home_network_only" {
+		t.Fatalf("pairing via localhost must be refused, got %d %v", status, out)
+	}
+	for addr, want := range map[string]bool{
+		"192.168.1.40:5000": true, "10.0.0.8:1": true, "172.16.3.2:1": true,
+		"100.101.102.103:1": true, "[fd7a:115c:a1e0::1]:1": true, "[fe80::1]:1": true,
+		"8.8.8.8:1": false, "[2001:4860::1]:1": false, "127.0.0.1:1": false, "[::1]:1": false,
+	} {
+		if got := s.pairingAllowedFrom(addr); got != want {
+			t.Errorf("pairingAllowedFrom(%s) = %v, want %v", addr, got, want)
+		}
 	}
 }

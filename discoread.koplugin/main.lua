@@ -22,7 +22,7 @@ local DISCOVERY_SECONDS = 2
 local QUIET_SECONDS = 4        -- wait for page turns to settle
 local MIN_INTERVAL = 30        -- never send more often than this while reading
 local REPEAT_INTERVAL = 300    -- resend unchanged progress this often
-local FAILURE_BACKOFF = 120    -- after an unreachable computer, stay quiet this long
+local FAILURE_BACKOFF = 300    -- after an unreachable computer, stay quiet this long
 
 local DiscoRead = WidgetContainer:extend{
     name = "discoread",
@@ -101,12 +101,22 @@ function DiscoRead:addToMainMenu(menu_items)
                 end,
             },
             {
+                text_func = function()
+                    return self.settings.remote and _("Away-from-home address: set") or _("Away-from-home address…")
+                end,
+                help_text = _("Optional. Lets your status update when you read away from home, through Tailscale."),
+                enabled_func = function() return self:isPaired() end,
+                keep_menu_open = true,
+                callback = function(touchmenu) self:askRemote(touchmenu) end,
+            },
+            {
                 text = _("Disconnect"),
                 enabled_func = function() return self:isPaired() end,
                 keep_menu_open = true,
                 callback = function(touchmenu)
                     self:clearPresence()
                     self.settings.server, self.settings.token, self.settings.computer = nil, nil, nil
+                    self.settings.remote, self.settings.active = nil, nil
                     self:saveSettings()
                     touchmenu:updateItems()
                     notify(_("Disconnected. Your Discord status will no longer change."))
@@ -205,10 +215,13 @@ function DiscoRead:discover()
 end
 
 local function normalizeAddress(text)
-    text = (text or ""):gsub("^%s+", ""):gsub("%s+$", ""):gsub("^https?://", ""):gsub("/.*$", "")
+    text = (text or ""):gsub("^%s+", ""):gsub("%s+$", "")
+    local scheme = text:match("^(https?)://") or "http"
+    text = text:gsub("^https?://", ""):gsub("/.*$", "")
     if text == "" then return nil end
-    if not text:find(":%d+$") then text = text .. ":" .. DEFAULT_PORT end
-    return "http://" .. text
+    -- Tailscale Funnel addresses are HTTPS on the standard port.
+    if scheme == "http" and not text:find(":%d+$") then text = text .. ":" .. DEFAULT_PORT end
+    return scheme .. "://" .. text
 end
 
 function DiscoRead:askAddress(description)
@@ -274,17 +287,91 @@ function DiscoRead:pair(computer, code)
         self.settings.server = computer.server
         self.settings.token = body.token
         self.settings.computer = body.name or computer.name
+        self.settings.remote = body.remote ~= "" and body.remote or nil
+        self.settings.active = nil
         self.settings.enabled = true
         self:saveSettings()
         self.quiet_until = 0
         notify(T(_("Connected to %1. Open a book to show it on Discord."), self.settings.computer))
         if self.touchmenu then self.touchmenu:updateItems() end
         self:sendProgress(true)
+    elseif status == 403 and body and body.error == "home_network_only" then
+        notify(_("For safety, connect for the first time on the same Wi‑Fi as the computer, or over Tailscale. The away-from-home address only works after that."), 8)
     elseif status == 403 then
         notify(_("That code is not right. Check the code in the DiscoRead window and try again."), 5)
     else
         notify(T(_("Could not connect (%1)."), tostring(status)), 5)
     end
+end
+
+-- ── Home and away addresses ─────────────────────────────────────────────────
+
+-- Addresses to try, the one that worked last time first.
+function DiscoRead:addresses()
+    local list = { self.settings.server }
+    if self.settings.remote and self.settings.remote ~= self.settings.server then
+        list[#list + 1] = self.settings.remote
+    end
+    if self.settings.active == self.settings.remote and #list == 2 then
+        list[1], list[2] = list[2], list[1]
+    end
+    return list
+end
+
+-- Sends to the home or away address, whichever answers, and remembers it.
+function DiscoRead:post(path, payload)
+    local status
+    for _i, server in ipairs(self:addresses()) do
+        local ok, code, body = self:request(server, self.settings.token, "POST", path, payload)
+        if type(code) == "number" then
+            if ok and self.settings.active ~= server then
+                self.settings.active = server
+                self:saveSettings()
+            end
+            return ok, code, body
+        end
+        status = code -- unreachable: try the other address
+    end
+    return false, status
+end
+
+function DiscoRead:askRemote(touchmenu)
+    local InputDialog = require("ui/widget/inputdialog")
+    local dialog
+    dialog = InputDialog:new{
+        title = _("Away-from-home address"),
+        description = _("Optional. Your computer's Tailscale address, used when this device is not on your home Wi‑Fi. For example https://my-mac.tail1234.ts.net. Leave empty to remove."),
+        input = self.settings.remote or "",
+        buttons = {{
+            { text = _("Cancel"), id = "close", callback = function() UIManager:close(dialog) end },
+            {
+                text = _("Save"),
+                is_enter_default = true,
+                callback = function()
+                    local text = dialog:getInputText()
+                    UIManager:close(dialog)
+                    if text:match("^%s*$") then
+                        self.settings.remote, self.settings.active = nil, nil
+                        self:saveSettings()
+                        if touchmenu then touchmenu:updateItems() end
+                        return
+                    end
+                    local server = normalizeAddress(text)
+                    local ok, _code, body = self:request(server, nil, "GET", "/healthcheck")
+                    if ok and body and body.app == "discoread" then
+                        self.settings.remote = server
+                        self:saveSettings()
+                        if touchmenu then touchmenu:updateItems() end
+                        notify(_("Saved. DiscoRead answers at that address."))
+                    else
+                        notify(T(_("DiscoRead is not answering at %1. It was not saved."), server), 6)
+                    end
+                end,
+            },
+        }},
+    }
+    UIManager:show(dialog)
+    dialog:onShowKeyboard()
 end
 
 -- ── Transport ───────────────────────────────────────────────────────────────
@@ -304,7 +391,7 @@ end
 
 -- Returns ok, status code, decoded JSON body.
 function DiscoRead:request(server, token, method, path, payload)
-    local http = require("socket.http")
+    local http = server:find("^https://") and require("ssl.https") or require("socket.http")
     local ltn12 = require("ltn12")
     local socketutil = require("socketutil")
     local JSON = require("json")
@@ -411,7 +498,7 @@ function DiscoRead:sendProgress(force)
         return
     end
 
-    local ok, status = self:request(self.settings.server, self.settings.token, "POST", "/presence", payload)
+    local ok, status = self:post("/presence", payload)
     if ok then
         self.last_sent = now
         self.last_percent = payload.percent
@@ -438,7 +525,7 @@ function DiscoRead:clearPresence()
     self.flush_scheduled = false
     if self.last_sent == 0 or not self:isPaired() or not self:isOnline() then return end
     local payload = self:bookPayload() or {}
-    self:request(self.settings.server, self.settings.token, "POST", "/presence/clear", { book = payload.book })
+    self:post("/presence/clear", { book = payload.book })
     self.last_sent = 0
     self.last_percent = nil
 end

@@ -29,6 +29,7 @@ const (
 
 type Config struct {
 	ClientID string            `json:"client_id,omitempty"`
+	Remote   string            `json:"remote,omitempty"` // address for when the e-reader is away from home
 	Devices  map[string]string `json:"devices"` // sha256(token) -> device name
 }
 
@@ -85,6 +86,9 @@ type Server struct {
 	Covers     *CoverFinder
 	ConfigPath string
 	OnCode     func(code string) // shows a new pairing code to the user
+	// AllowLocalPairing accepts pairing from this computer itself. Off by
+	// default, because Tailscale Funnel and Serve also arrive from localhost.
+	AllowLocalPairing bool
 
 	mu           sync.Mutex
 	cfg          *Config
@@ -146,10 +150,38 @@ func hostname() string {
 }
 
 func (s *Server) health(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, map[string]any{"app": "discoread", "version": Version, "name": hostname()})
+	reply := map[string]any{"app": "discoread", "version": Version}
+	if s.pairingAllowedFrom(r.RemoteAddr) {
+		reply["name"] = hostname() // not shown to the public internet through Funnel
+	}
+	writeJSON(w, 200, reply)
+}
+
+// pairingAllowedFrom accepts the home network and direct Tailscale
+// connections, but not the public internet. Funnel relays requests through
+// tailscaled on this computer, so they arrive from localhost and are refused.
+func (s *Server) pairingAllowedFrom(remoteAddr string) bool {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		return false
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return false
+	}
+	if ip.IsLoopback() {
+		return s.AllowLocalPairing
+	}
+	_, tailnet, _ := net.ParseCIDR("100.64.0.0/10")
+	_, tailnet6, _ := net.ParseCIDR("fd7a:115c:a1e0::/48")
+	return ip.IsPrivate() || ip.IsLinkLocalUnicast() || tailnet.Contains(ip) || tailnet6.Contains(ip)
 }
 
 func (s *Server) pair(w http.ResponseWriter, r *http.Request) {
+	if !s.pairingAllowedFrom(r.RemoteAddr) {
+		writeJSON(w, 403, map[string]string{"error": "home_network_only"})
+		return
+	}
 	var body struct{ Code, Device string }
 	if json.NewDecoder(r.Body).Decode(&body) != nil {
 		writeJSON(w, 400, map[string]string{"error": "bad request"})
@@ -179,7 +211,7 @@ func (s *Server) pair(w http.ResponseWriter, r *http.Request) {
 	}
 	log.Printf("Paired with %s.", device)
 	s.newCodeLocked()
-	writeJSON(w, 200, map[string]string{"token": token, "name": hostname()})
+	writeJSON(w, 200, map[string]string{"token": token, "name": hostname(), "remote": s.cfg.Remote})
 }
 
 func (s *Server) authorized(next http.HandlerFunc) http.HandlerFunc {
