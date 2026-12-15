@@ -42,6 +42,7 @@ func main() {
 	if id == "" {
 		fmt.Println("This build has no Discord application ID.")
 		fmt.Println("Run it with -client-id <your application ID> once; it is remembered after that.")
+		waitBeforeExit()
 		os.Exit(1)
 	}
 	changed := id != cfg.ClientID
@@ -57,6 +58,16 @@ func main() {
 		_ = cfg.save(cfgPath)
 	}
 
+	// Claim the port first: a pairing code is useless if the helper can't run.
+	listener, err := net.Listen("tcp4", fmt.Sprintf(":%d", *port))
+	if err != nil {
+		fmt.Printf("\nDiscoRead can't start: port %d is already in use.\n", *port)
+		fmt.Println("Another copy of DiscoRead, or another program, is using it. Close it and open DiscoRead again.")
+		fmt.Println("(Or start DiscoRead with -port and a different number.)")
+		waitBeforeExit()
+		os.Exit(1)
+	}
+
 	addresses := LANAddresses()
 	showCode := func(code string) {
 		fmt.Println()
@@ -65,7 +76,11 @@ func main() {
 		fmt.Println("  └──────────────────────────────────────────────┘")
 		fmt.Println("  On your e-reader: Tools ▸ Discord status ▸ Connect to computer")
 		if len(addresses) > 0 {
-			fmt.Printf("  If it is not found automatically, enter: %s\n", addresses[0])
+			address := addresses[0]
+			if *port != 7732 {
+				address = fmt.Sprintf("%s:%d", address, *port)
+			}
+			fmt.Printf("  If it is not found automatically, enter: %s\n", address)
 		}
 		if cfg.Remote != "" {
 			fmt.Printf("  Away from home, e-readers paired here will use: %s\n", cfg.Remote)
@@ -91,10 +106,6 @@ func main() {
 		}
 	}()
 
-	listener, err := net.Listen("tcp4", fmt.Sprintf(":%d", *port))
-	if err != nil {
-		log.Fatalf("Port %d is busy. Is DiscoRead already running? (%v)", *port, err)
-	}
 	srv := &http.Server{
 		Handler:           server.Handler(),
 		ReadHeaderTimeout: 5 * time.Second,
@@ -111,4 +122,11 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
+}
+
+// waitBeforeExit keeps a double-clicked window open long enough to read the
+// error, instead of closing it the moment the helper exits.
+func waitBeforeExit() {
+	fmt.Println("\nPress Return to close.")
+	_, _ = fmt.Scanln()
 }

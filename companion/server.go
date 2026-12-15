@@ -14,13 +14,14 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
 )
 
 const (
-	Version         = "0.1.0"
+	Version         = "0.1.1"
 	IdleTimeout     = 10 * time.Minute
 	maxPairFailures = 5
 )
@@ -30,7 +31,7 @@ const (
 type Config struct {
 	ClientID string            `json:"client_id,omitempty"`
 	Remote   string            `json:"remote,omitempty"` // address for when the e-reader is away from home
-	Devices  map[string]string `json:"devices"` // sha256(token) -> device name
+	Devices  map[string]string `json:"devices"`          // sha256(token) -> device name
 }
 
 func configPath() string {
@@ -397,8 +398,16 @@ func ServeDiscovery(port int) {
 	}
 }
 
+// LANAddresses lists this computer's private IPv4 addresses, best first: the
+// one on the default route, then Wi‑Fi and Ethernet, and virtual networks
+// (VMs, Docker, VPNs) last.
 func LANAddresses() []string {
-	var out []string
+	type candidate struct {
+		ip   string
+		rank int
+	}
+	var found []candidate
+	primary := outboundIP()
 	ifaces, _ := net.Interfaces()
 	for _, iface := range ifaces {
 		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
@@ -406,12 +415,53 @@ func LANAddresses() []string {
 		}
 		addrs, _ := iface.Addrs()
 		for _, a := range addrs {
-			if ipnet, ok := a.(*net.IPNet); ok {
-				if ip := ipnet.IP.To4(); ip != nil && ip.IsPrivate() {
-					out = append(out, ip.String())
-				}
+			ipnet, ok := a.(*net.IPNet)
+			if !ok {
+				continue
 			}
+			ip := ipnet.IP.To4()
+			if ip == nil || !ip.IsPrivate() {
+				continue
+			}
+			rank := interfaceRank(iface.Name)
+			if primary != nil && ip.Equal(primary) {
+				rank = -1
+			}
+			found = append(found, candidate{ip.String(), rank})
 		}
 	}
+	sort.SliceStable(found, func(i, j int) bool { return found[i].rank < found[j].rank })
+	out := make([]string, len(found))
+	for i, c := range found {
+		out[i] = c.ip
+	}
 	return out
+}
+
+// outboundIP is the local address used to reach the internet. Dialling UDP
+// sends nothing; it only asks the system which route it would use.
+func outboundIP() net.IP {
+	conn, err := net.Dial("udp4", "192.0.2.1:9")
+	if err != nil {
+		return nil
+	}
+	defer conn.Close()
+	return conn.LocalAddr().(*net.UDPAddr).IP
+}
+
+func interfaceRank(name string) int {
+	name = strings.ToLower(name)
+	virtual := []string{"bridge", "vmnet", "vboxnet", "docker", "br-", "veth", "utun", "tun", "tap", "tailscale", "zt", "vethernet", "virtualbox", "vmware", "hyper-v", "awdl", "llw"}
+	for _, prefix := range virtual {
+		if strings.HasPrefix(name, prefix) || strings.Contains(name, prefix) {
+			return 2
+		}
+	}
+	physical := []string{"en", "eth", "wl", "wi-fi", "wifi", "wireless", "ethernet"}
+	for _, prefix := range physical {
+		if strings.HasPrefix(name, prefix) {
+			return 0
+		}
+	}
+	return 1
 }

@@ -292,3 +292,15 @@ func TestPairingRefusedThroughFunnelAndInternet(t *testing.T) {
 		}
 	}
 }
+
+func TestInterfaceRankPrefersRealNetworks(t *testing.T) {
+	for name, want := range map[string]int{
+		"en0": 0, "eth0": 0, "wlan0": 0, "Wi-Fi": 0, "Ethernet 2": 0,
+		"bridge100": 2, "vmnet8": 2, "docker0": 2, "utun3": 2, "tailscale0": 2,
+		"vEthernet (WSL)": 2, "VirtualBox Host-Only Network": 2, "llw0": 2,
+	} {
+		if got := interfaceRank(name); got != want {
+			t.Errorf("interfaceRank(%q) = %d, want %d", name, got, want)
+		}
+	}
+}

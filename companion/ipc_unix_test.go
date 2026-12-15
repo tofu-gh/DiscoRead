@@ -17,7 +17,12 @@ func TestFindsDiscordSocketInTempDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ln.Close()
-	go func() { c, _ := ln.Accept(); if c != nil { c.Close() } }()
+	go func() {
+		c, _ := ln.Accept()
+		if c != nil {
+			c.Close()
+		}
+	}()
 	conn, err := dialDiscord()
 	if err != nil {
 		t.Fatalf("socket not found: %v", err)
