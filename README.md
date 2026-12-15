@@ -1,5 +1,7 @@
 # DiscoRead: your KOReader book as your Discord status
 
+> **Beta.** DiscoRead works, but it hasn't been tested on many devices yet. Please [open an issue](https://github.com/tofu-gh/DiscoRead/issues) if something doesn't work on yours.
+
 Shows the book you're reading in KOReader, its author, cover and your progress as your Discord status:
 
 <p align="center">
@@ -27,7 +29,7 @@ Both need to be on the same Wi‑Fi network, unless you add the [optional Tailsc
 
 ### 1. On your computer
 
-Download the helper for your system from the [latest release](https://github.com/tofu-gh/DiscoRead/releases/latest). Nothing else needs installing.
+Download the helper for your system from the [releases page](https://github.com/tofu-gh/DiscoRead/releases). DiscoRead is in beta, so the newest version is marked **Pre-release**. Nothing else needs installing.
 
 | System | File |
 |---|---|
