@@ -13,12 +13,14 @@ discord = subprocess.Popen([sys.executable, os.path.join(root, "tests/fake_disco
 procs.append(discord)
 time.sleep(0.3)
 env = {**os.environ, "TMPDIR": tmp, "XDG_RUNTIME_DIR": "", "XDG_CONFIG_HOME": os.path.join(tmp, "cfg"), "HOME": tmp}
-helper = subprocess.Popen([binary, "-client-id", "123", "-port", "17732", "-allow-local-pairing"], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+helper_log = os.path.join(tmp, "helper.log")
+helper = subprocess.Popen([binary, "-client-id", "123", "-port", "17732", "-allow-local-pairing"], env=env, stdout=open(helper_log, "w"), stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
 procs.append(helper)
-out = ""
-while "Pairing code" not in out:
-    out += helper.stdout.readline()
-code = re.search(r"Pairing code: (\d{4})", out).group(1)
+code = None
+for _ in range(100):
+    found = re.findall(r"Pairing code: (\d{4})", open(helper_log).read())
+    if found: code = found[-1]; break
+    time.sleep(0.05)
 
 def activities():
     try: return [json.loads(l) for l in open(activity_log)]
@@ -71,6 +73,8 @@ run("connect")
 assert lua.eval("notes[#notes]").startswith("Connected to"), lua.eval("notes[#notes]")
 settings = lua.eval("saved.discoread")
 assert settings.server == "http://127.0.0.1:17732" and settings.token, dict(settings)
+assert settings.remote is None, "skipping the away-from-home question saves nothing"
+assert "Away from home (optional)" in list(lua.eval("titles").values())
 
 run("open")
 a = wait_for(1)
@@ -98,6 +102,17 @@ assert lua.eval("https_calls") == calls + 1, "the working away address should be
 run("close")
 assert wait_for(6) is None
 
+# Connecting by typing the IP, and giving an away-from-home address on the way.
+code = None
+for _ in range(50):
+    found = re.findall(r"Pairing code: (\d{4})", open(helper_log).read())
+    if found: code = found[-1]; break
+    time.sleep(0.1)
+g.PAIR_CODE = code
+run("connect_ip")
+assert lua.eval("notes[#notes]").startswith("Connected to"), lua.eval("notes[#notes]")
+assert lua.eval("saved.discoread.remote") == "https://example.ts.net"
+
 # A device the helper has forgotten is told to reconnect, and stops sending.
 subprocess.run([binary, "-forget-devices"], env=env, capture_output=True)
 helper.terminate(); helper.wait()
@@ -119,4 +134,4 @@ run("connect")
 assert "connect for the first time on the same Wi‑Fi" in lua.eval("notes[#notes]"), lua.eval("notes[#notes]")
 
 helper.terminate(); discord.terminate()
-print("end-to-end passed: discovery, pairing, status, page turns, hidden title, Funnel pairing refused, away-from-home fallback over HTTPS, clear, unpair, wrong code")
+print("end-to-end passed: discovery, pairing, status, page turns, hidden title, typed IP with away address, skipped away question, Funnel pairing refused, away-from-home fallback over HTTPS, clear, unpair, wrong code")

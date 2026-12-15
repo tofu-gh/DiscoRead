@@ -24,6 +24,7 @@ func main() {
 	forget := flag.Bool("forget-devices", false, "unpair every e-reader, then exit")
 	remote := flag.String("remote", "", `address for when away from home, such as https://my-mac.tail1234.ts.net ("none" to remove)`)
 	localPairing := flag.Bool("allow-local-pairing", false, "allow pairing KOReader running on this same computer")
+	setup := flag.Bool("setup", false, "ask for the away-from-home address again")
 	flag.Parse()
 	log.SetFlags(log.Ltime)
 
@@ -48,10 +49,11 @@ func main() {
 	changed := id != cfg.ClientID
 	cfg.ClientID = id
 	if *remote != "" {
-		cfg.Remote = strings.TrimRight(strings.TrimSpace(*remote), "/")
-		if strings.EqualFold(cfg.Remote, "none") {
+		cfg.Remote = NormalizeRemote(*remote, *port)
+		if strings.EqualFold(strings.TrimSpace(*remote), "none") {
 			cfg.Remote = ""
 		}
+		cfg.Asked = true
 		changed = true
 	}
 	if changed {
@@ -66,6 +68,15 @@ func main() {
 		fmt.Println("(Or start DiscoRead with -port and a different number.)")
 		waitBeforeExit()
 		os.Exit(1)
+	}
+
+	fmt.Printf("DiscoRead %s — keep this window open while you read.\n", Version)
+
+	// First run in a terminal: ask once for the optional away-from-home address.
+	if (*setup || (!cfg.Asked && cfg.Remote == "")) && isInteractive() {
+		cfg.Remote = AskRemote(os.Stdin, os.Stdout, *port, TailscaleAddresses())
+		cfg.Asked = true
+		_ = cfg.save(cfgPath)
 	}
 
 	addresses := LANAddresses()
@@ -88,7 +99,6 @@ func main() {
 		fmt.Println()
 	}
 
-	fmt.Printf("DiscoRead %s — keep this window open while you read.\n", Version)
 	discord := NewDiscord(id)
 	server := NewServer(discord, NewCoverFinder(), cfgPath, cfg, showCode)
 	server.AllowLocalPairing = *localPairing

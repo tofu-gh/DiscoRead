@@ -304,3 +304,32 @@ func TestInterfaceRankPrefersRealNetworks(t *testing.T) {
 		}
 	}
 }
+
+func TestNormalizeRemote(t *testing.T) {
+	for in, want := range map[string]string{
+		"":                                     "",
+		"  ":                                   "",
+		"100.101.102.103":                      "http://100.101.102.103:7732",
+		"my-mac":                               "http://my-mac:7732",
+		"my-mac:9000":                          "http://my-mac:9000",
+		"http://my-mac":                        "http://my-mac:7732",
+		"https://my-mac.tail1234.ts.net/":      "https://my-mac.tail1234.ts.net",
+		" HTTPS://my-mac.tail1234.ts.net:8443": "https://my-mac.tail1234.ts.net:8443",
+	} {
+		if got := NormalizeRemote(in, 7732); got != want {
+			t.Errorf("NormalizeRemote(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestAskRemote(t *testing.T) {
+	var out strings.Builder
+	got := AskRemote(strings.NewReader("100.101.102.103\n"), &out, 7732, []string{"100.101.102.103"})
+	if got != "http://100.101.102.103:7732" || !strings.Contains(out.String(), "Tailscale is running here") {
+		t.Fatalf("got %q, output %q", got, out.String())
+	}
+	out.Reset()
+	if got := AskRemote(strings.NewReader("\n"), &out, 7732, nil); got != "" || !strings.Contains(out.String(), "Skipped") {
+		t.Fatalf("Return should skip, got %q", got)
+	}
+}

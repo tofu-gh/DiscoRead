@@ -21,7 +21,7 @@ import (
 )
 
 const (
-	Version         = "0.1.1"
+	Version         = "0.1.2"
 	IdleTimeout     = 10 * time.Minute
 	maxPairFailures = 5
 )
@@ -30,8 +30,9 @@ const (
 
 type Config struct {
 	ClientID string            `json:"client_id,omitempty"`
-	Remote   string            `json:"remote,omitempty"` // address for when the e-reader is away from home
-	Devices  map[string]string `json:"devices"`          // sha256(token) -> device name
+	Remote   string            `json:"remote,omitempty"`       // address for when the e-reader is away from home
+	Asked    bool              `json:"asked_remote,omitempty"` // the first-run question was answered
+	Devices  map[string]string `json:"devices"`                // sha256(token) -> device name
 }
 
 func configPath() string {

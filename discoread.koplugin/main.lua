@@ -143,10 +143,30 @@ function DiscoRead:connect()
     local ok, NetworkMgr = pcall(require, "ui/network/manager")
     if ok and NetworkMgr.runWhenOnline then
         -- The user asked for this, so turning Wi‑Fi on is welcome here.
-        NetworkMgr:runWhenOnline(function() self:searchComputers() end)
+        NetworkMgr:runWhenOnline(function() self:chooseConnection() end)
     else
-        self:searchComputers()
+        self:chooseConnection()
     end
+end
+
+function DiscoRead:chooseConnection()
+    local ButtonDialog = require("ui/widget/buttondialog")
+    local dialog
+    local function choose(fn)
+        return function()
+            UIManager:close(dialog)
+            fn()
+        end
+    end
+    dialog = ButtonDialog:new{
+        title = _("How should KOReader find your computer?"),
+        buttons = {
+            {{ text = _("Search this Wi‑Fi"), callback = choose(function() self:searchComputers() end) }},
+            {{ text = _("Type its IP address"), callback = choose(function() self:askAddress("ip") end) }},
+            {{ text = _("Type its Tailscale address"), callback = choose(function() self:askAddress("tailscale") end) }},
+        },
+    }
+    UIManager:show(dialog)
 end
 
 function DiscoRead:searchComputers()
@@ -172,16 +192,16 @@ function DiscoRead:searchComputers()
             }}
         end
         buttons[#buttons + 1] = {{
-            text = _("Enter address…"),
+            text = _("Type its IP address…"),
             callback = function()
                 UIManager:close(dialog)
-                self:askAddress()
+                self:askAddress("ip")
             end,
         }}
         dialog = ButtonDialog:new{ title = _("Choose your computer"), buttons = buttons }
         UIManager:show(dialog)
     else
-        self:askAddress(_("No computer found automatically. Type the address the DiscoRead helper shows, such as 192.168.1.20"))
+        self:askAddress("ip", _("No computer found on this Wi‑Fi. Type the address the DiscoRead helper window shows, such as 192.168.1.20"))
     end
 end
 
@@ -224,13 +244,24 @@ local function normalizeAddress(text)
     return scheme .. "://" .. text
 end
 
-function DiscoRead:askAddress(description)
+-- True for addresses that work from anywhere through Tailscale.
+local function isTailscaleAddress(server)
+    local host = (server or ""):gsub("^https?://", ""):gsub(":%d+$", ""):lower()
+    local second = host:match("^100%.(%d+)%.%d+%.%d+$")
+    if second and tonumber(second) >= 64 and tonumber(second) <= 127 then return true end
+    return host:find("%.ts%.net$") ~= nil
+end
+
+function DiscoRead:askAddress(kind, description)
     local InputDialog = require("ui/widget/inputdialog")
+    local tailscale = kind == "tailscale"
     local dialog
     dialog = InputDialog:new{
-        title = _("Computer address"),
-        description = description,
-        input = self.settings.server and self.settings.server:gsub("^http://", ""):gsub(":" .. DEFAULT_PORT .. "$", "") or "",
+        title = tailscale and _("Tailscale address") or _("Computer IP address"),
+        description = description or (tailscale
+            and _("Your computer's Tailscale name or address, such as my-mac or 100.101.102.103. Tailscale must be running on this device too. To connect through Tailscale Funnel, connect on your home Wi‑Fi first.")
+            or _("The address the DiscoRead helper window shows, such as 192.168.1.20")),
+        input = "",
         buttons = {{
             { text = _("Cancel"), id = "close", callback = function() UIManager:close(dialog) end },
             {
@@ -244,7 +275,9 @@ function DiscoRead:askAddress(description)
                     if ok and body and body.app == "discoread" then
                         self:askCode{ server = server, name = body.name or server }
                     else
-                        notify(T(_("DiscoRead is not answering at %1. Is the helper running, and on the same Wi‑Fi?"), server), 6)
+                        notify(T(tailscale
+                            and _("DiscoRead is not answering at %1. Is the helper running, and is Tailscale on here and on the computer?")
+                            or _("DiscoRead is not answering at %1. Is the helper running, and on the same Wi‑Fi?"), server), 6)
                     end
                 end,
             },
@@ -292,9 +325,16 @@ function DiscoRead:pair(computer, code)
         self.settings.enabled = true
         self:saveSettings()
         self.quiet_until = 0
-        notify(T(_("Connected to %1. Open a book to show it on Discord."), self.settings.computer))
         if self.touchmenu then self.touchmenu:updateItems() end
-        self:sendProgress(true)
+        local function connected()
+            notify(T(_("Connected to %1. Open a book to show it on Discord."), self.settings.computer))
+            self:sendProgress(true)
+        end
+        if self.settings.remote or isTailscaleAddress(computer.server) then
+            connected() -- already works away from home
+        else
+            self:askRemote(self.touchmenu, connected)
+        end
     elseif status == 403 and body and body.error == "home_network_only" then
         notify(_("For safety, connect for the first time on the same Wi‑Fi as the computer, or over Tailscale. The away-from-home address only works after that."), 8)
     elseif status == 403 then
@@ -335,15 +375,28 @@ function DiscoRead:post(path, payload)
     return false, status
 end
 
-function DiscoRead:askRemote(touchmenu)
+-- Asks for the optional away-from-home address. With on_done, this is a
+-- step of connecting, so the first button reads "Skip".
+function DiscoRead:askRemote(touchmenu, on_done)
     local InputDialog = require("ui/widget/inputdialog")
     local dialog
+    local function finish()
+        if touchmenu then touchmenu:updateItems() end
+        if on_done then on_done() end
+    end
     dialog = InputDialog:new{
-        title = _("Away-from-home address"),
-        description = _("Optional. Your computer's Tailscale address, used when this device is not on your home Wi‑Fi. For example https://my-mac.tail1234.ts.net. Leave empty to remove."),
+        title = _("Away from home (optional)"),
+        description = _("To update your status when you read away from home, enter your computer's Tailscale address, such as my-mac:7732 or https://my-mac.tail1234.ts.net. You can add it later under Discord status."),
         input = self.settings.remote or "",
         buttons = {{
-            { text = _("Cancel"), id = "close", callback = function() UIManager:close(dialog) end },
+            {
+                text = on_done and _("Skip") or _("Cancel"),
+                id = "close",
+                callback = function()
+                    UIManager:close(dialog)
+                    if on_done then on_done() end
+                end,
+            },
             {
                 text = _("Save"),
                 is_enter_default = true,
@@ -351,21 +404,25 @@ function DiscoRead:askRemote(touchmenu)
                     local text = dialog:getInputText()
                     UIManager:close(dialog)
                     if text:match("^%s*$") then
-                        self.settings.remote, self.settings.active = nil, nil
-                        self:saveSettings()
-                        if touchmenu then touchmenu:updateItems() end
-                        return
+                        if not on_done then
+                            self.settings.remote, self.settings.active = nil, nil
+                            self:saveSettings()
+                        end
+                        return finish()
                     end
                     local server = normalizeAddress(text)
                     local ok, _code, body = self:request(server, nil, "GET", "/healthcheck")
                     if ok and body and body.app == "discoread" then
                         self.settings.remote = server
                         self:saveSettings()
-                        if touchmenu then touchmenu:updateItems() end
-                        notify(_("Saved. DiscoRead answers at that address."))
+                        if not on_done then notify(_("Saved. DiscoRead answers at that address.")) end
                     else
-                        notify(T(_("DiscoRead is not answering at %1. It was not saved."), server), 6)
+                        -- Often expected: Tailscale may be off while at home.
+                        self.settings.remote = server
+                        self:saveSettings()
+                        notify(T(_("Saved, but DiscoRead isn't answering at %1 right now. It will be tried whenever home isn't reachable."), server), 6)
                     end
+                    finish()
                 end,
             },
         }},

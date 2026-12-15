@@ -1,5 +1,6 @@
 -- Minimal stand-ins for the KOReader modules discoread.koplugin uses.
 notes, saved, clock, tasks, next_input = {}, {}, 1000, {}, nil
+inputs, next_choice, titles = {}, nil, {}  -- queued typing, the button to pick, dialog titles seen
 os.time = function() return clock end
 
 local JSON = { encode = function(t) return py_json_encode(t) end }
@@ -41,10 +42,18 @@ local socket = {
 
 local Dialog = {}
 function Dialog:new(o) o = o or {}; o.getInputText = function() return o.text_value end; o.onShowKeyboard = function() end; return o end
+local Choice = {}
+function Choice:new(o) o = o or {}; o.is_choice = true; return o end
 local UIManager = {
   show = function(_, w)
-    if w.buttons and w.buttons[1] and w.buttons[1][2] then -- an InputDialog: type and press the main button
-      w.text_value = next_input
+    if w.title then titles[#titles + 1] = w.title end
+    if w.is_choice then -- a ButtonDialog: press the button named next_choice
+      for _, row in ipairs(w.buttons) do
+        if row[1].text == next_choice then return row[1].callback() end
+      end
+      error("no button " .. tostring(next_choice) .. " in " .. tostring(w.title))
+    elseif w.buttons and w.buttons[1] and w.buttons[1][2] then -- an InputDialog: type and press the main button
+      if #inputs > 0 then w.text_value = table.remove(inputs, 1) else w.text_value = next_input end
       w.buttons[1][2].callback()
     elseif w.text then
       notes[#notes + 1] = w.text
@@ -63,7 +72,7 @@ local stubs = {
   device = { model = "Kobo Libra 2" },
   ["ui/widget/infomessage"] = { new = function(_, o) return o end },
   ["ui/widget/inputdialog"] = Dialog,
-  ["ui/widget/buttondialog"] = Dialog,
+  ["ui/widget/buttondialog"] = Choice,
   ["ui/uimanager"] = UIManager,
   ["ui/widget/container/widgetcontainer"] = { extend = function(_, t) return t end },
   logger = { dbg = function() end, info = function() end, warn = function() end },
@@ -96,10 +105,18 @@ end
 
 function run_step(step)
   if step == "connect" then
-    next_input = PAIR_CODE
+    -- Search this Wi‑Fi, type the code, then skip the away-from-home question.
+    next_choice = "Search this Wi‑Fi"
+    inputs = { PAIR_CODE, "" }
     menu("Connect to computer…").callback({ updateItems = function() end })
+  elseif step == "connect_ip" then
+    -- Type the IP by hand, pair, and give an away-from-home address.
+    next_choice = "Type its IP address"
+    inputs = { "127.0.0.1:17732", PAIR_CODE, "https://example.ts.net" }
+    plugin:connect()
   elseif step == "wrongcode" then
-    next_input = "0000"
+    next_choice = "Search this Wi‑Fi"
+    inputs = { "0000" }
     plugin:connect()
   elseif step == "open" then
     ui.document = { file = "/mnt/onboard/Books/Xenos (2015).epub" }

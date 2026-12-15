@@ -130,6 +130,8 @@ To start the helper automatically, add `discoread` under **System Settings ▸ G
 
 #### Finish step 2
 
+The first time the helper starts, it asks for an optional **away-from-home address**. Press Return to skip it: you can add one later in [Step 4](#step-4-optional-reading-away-from-home). If Tailscale is running on the computer, the helper shows its Tailscale address here.
+
 **What does the helper window show?**
 
 - **A 4-digit pairing code and an address:** keep the window open while you read, because closing it stops your status. Go to [Step 3](#step-3-pair-them).
@@ -140,12 +142,14 @@ To start the helper automatically, add `discoread` under **System Settings ▸ G
 Make sure the e-reader is on the same Wi‑Fi as the computer.
 
 1. On the e-reader, open a book, then go to **Tools ▸ Discord status ▸ Connect to computer…**
+2. KOReader asks how to find your computer. **Which fits?**
+   - **The e-reader is on the same Wi‑Fi as the computer:** choose **Search this Wi‑Fi**.
+   - **Search didn't find it:** choose **Type its IP address** and enter the address the helper window shows, such as `192.168.1.20`. This is common on Kindle, whose firewall blocks the search reply.
+   - **The e-reader and computer both run Tailscale:** choose **Type its Tailscale address** and enter the computer's Tailscale name or address, such as `my-mac` or `100.101.102.103`. This works from anywhere, so you can skip Step 4.
+3. Type the 4-digit code from the helper window.
+4. KOReader asks for an optional **away-from-home address**. Press **Skip**, or enter one now (see [Step 4](#step-4-optional-reading-away-from-home)). If you gave the helper one in Step 2, or connected by Tailscale address, KOReader doesn't ask.
 
-**Does it ask for a code?**
-
-- **Yes:** type the 4-digit code from the helper window, then go to [Finish step 3](#finish-step-3).
-- **No, it asks for an address:** the computer wasn't found automatically. This is common on Kindle, whose firewall blocks the reply. Type the address the helper window shows, such as `192.168.1.20`, then type the code.
-- **"DiscoRead is not answering":** check that the helper window is still open and shows a code, and that the e-reader and computer are on the same Wi‑Fi. On a Mac, check that `discoread` is allowed under **System Settings ▸ Network ▸ Firewall ▸ Options**.
+**"DiscoRead is not answering"?** Check that the helper window is still open and shows a code, and that the e-reader and computer are on the same Wi‑Fi. On a Mac, check that `discoread` is allowed under **System Settings ▸ Network ▸ Firewall ▸ Options**.
 
 #### Finish step 3
 
@@ -163,13 +167,18 @@ Your status updates while the e-reader is on the same Wi‑Fi as the computer. W
 - **Yes, and my e-reader runs Android or BOOX:** go to [4a](#4a-tailscale-on-the-e-reader). Nothing is exposed to the internet.
 - **Yes, and I have a Kobo, Kindle or PocketBook:** they have no official Tailscale app, so go to [4b](#4b-tailscale-funnel).
 
-You've already paired at home, which matters: for safety, pairing never works over the internet. After this step, the plugin tries your home address first, and switches to the away-from-home address by itself when home isn't reachable.
+You've already paired at home, which matters: for safety, pairing never works over the internet. Once an away-from-home address is set, the plugin tries your home address first, and switches to the away-from-home address by itself when home isn't reachable.
+
+**Where to enter the away-from-home address** (any of these works):
+
+- **In KOReader:** go to **Tools ▸ Discord status ▸ Away-from-home address…**, or enter it when asked during pairing.
+- **In the helper:** start it with `-setup` to be asked again. Every e-reader you pair afterwards gets the address automatically.
 
 #### 4a. Tailscale on the e-reader
 
 1. Install Tailscale on the computer and on the e-reader, signed in to the same account.
 2. In the Tailscale app on the e-reader, find your computer's name or address, such as `my-mac` or `100.101.102.103`.
-3. In KOReader, go to **Tools ▸ Discord status ▸ Away-from-home address…** and enter it with the port, such as `my-mac:7732`.
+3. Enter it as the away-from-home address, such as `my-mac` or `100.101.102.103`. The port is added for you.
 
 You're done.
 
@@ -187,9 +196,9 @@ Funnel gives the helper a public HTTPS address, so the e-reader needs no Tailsca
    ```
 
    The first time, Tailscale walks you through turning on HTTPS and Funnel for your account. It then shows your address, such as `https://my-mac.tail1234.ts.net`.
-3. In KOReader, go to **Tools ▸ Discord status ▸ Away-from-home address…** and enter that address.
+3. Enter that `https://…ts.net` address as the away-from-home address.
 
-You're done. If you pair more e-readers later, start the helper once with `-remote https://my-mac.tail1234.ts.net`. It remembers the address and hands it to every e-reader you pair afterwards, so you can skip step 3.
+You're done.
 
 To turn Funnel off:
 
@@ -249,7 +258,8 @@ Helper options:
 
 | Option | What it does |
 |---|---|
-| `-remote <address>` | Away-from-home address handed to e-readers when they pair. `-remote none` removes it. |
+| `-setup` | Asks for the away-from-home address again. |
+| `-remote <address>` | Sets the away-from-home address without asking. `-remote none` removes it. |
 | `-forget-devices` | Unpairs every e-reader, then exits. |
 | `-allow-local-pairing` | Allows pairing from the same computer, for KOReader on Linux or macOS. Don't combine it with Funnel. |
 | `-port <n>` | Uses a different port than 7732. |

@@ -1,13 +1,16 @@
-Beta. Fixes two setup problems in the helper.
+Beta. Setup now asks how to connect, and offers the optional away-from-home address along the way.
 
-### Fixes
+### Changes
 
-- **No pairing code when the helper can't start.** If another program is already using port 7732, such as a second copy of DiscoRead, the helper now says so and waits for you to close it. Before, it showed a pairing code and then quit, so pairing failed for no visible reason.
-- **The right address to type.** The helper now shows the address of the network the computer actually uses. Before, it could show the address of a virtual network, such as one created by a VM, Docker or a VPN, which the e-reader can't reach.
+- **KOReader:** **Connect to computer…** now asks how to find your computer: search this Wi‑Fi, type its IP address, or type its Tailscale address. After pairing, it offers to add an away-from-home address. You can skip this, and it isn't asked when one is already set or when you connected by Tailscale.
+- **Helper:** the first time it starts in a terminal, it asks for an optional away-from-home address and shows the computer's Tailscale address when Tailscale is running. Press Return to skip. Run it with `-setup` to be asked again.
+- **README:** setup is now a guided path that branches by e-reader, computer and connection type.
+
+**Update both parts:** replace the `discoread.koplugin` folder on your e-reader and restart KOReader, and replace the helper on your computer. Your pairing is kept.
 
 ### Downloads
 
-- **E-reader:** `discoread.koplugin.zip` (unchanged since 0.1.0)
+- **E-reader:** `discoread.koplugin.zip`
 - **Mac with Apple silicon (M1 or later):** `discoread-macos-arm64.zip`
 - **Intel Mac:** `discoread-macos-x64.zip`
 - **Windows:** `discoread-windows-x64.exe` (`-arm64` for ARM PCs)
