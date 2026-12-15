@@ -24,6 +24,7 @@ https_calls = 0
 local https = { request = function(req)
   https_calls = https_calls + 1
   req.url = req.url:gsub("^https://example%.ts%.net", "http://127.0.0.1:17732")
+  req.url = req.url:gsub("^https://api%.github%.com", "http://127.0.0.1:17740")
   return http.request(req)
 end }
 
@@ -42,12 +43,18 @@ local socket = {
 
 local Dialog = {}
 function Dialog:new(o) o = o or {}; o.getInputText = function() return o.text_value end; o.onShowKeyboard = function() end; return o end
+local Confirm = {}
+function Confirm:new(o) o.is_confirm = true; return o end
+restart_message = nil
 local Choice = {}
 function Choice:new(o) o = o or {}; o.is_choice = true; return o end
 local UIManager = {
   show = function(_, w)
     if w.title then titles[#titles + 1] = w.title end
-    if w.is_choice then -- a ButtonDialog: press the button named next_choice
+    if w.is_confirm then -- a ConfirmBox: accept it
+      confirms = (confirms or 0) + 1
+      return w.ok_callback()
+    elseif w.is_choice then -- a ButtonDialog: press the button named next_choice
       for _, row in ipairs(w.buttons) do
         if row[1].text == next_choice then return row[1].callback() end
       end
@@ -61,6 +68,7 @@ local UIManager = {
   end,
   close = function() end, forceRePaint = function() end,
   nextTick = function(_, f) f() end,
+  askForRestart = function(_, msg) restart_message = msg end,
   scheduleIn = function(_, s, f) tasks[#tasks + 1] = { at = clock + s, f = f } end,
   unschedule = function(_, f) for i = #tasks, 1, -1 do if tasks[i].f == f then table.remove(tasks, i) end end end,
 }
@@ -73,6 +81,7 @@ local stubs = {
   ["ui/widget/infomessage"] = { new = function(_, o) return o end },
   ["ui/widget/inputdialog"] = Dialog,
   ["ui/widget/buttondialog"] = Choice,
+  ["ui/widget/confirmbox"] = Confirm,
   ["ui/uimanager"] = UIManager,
   ["ui/widget/container/widgetcontainer"] = { extend = function(_, t) return t end },
   logger = { dbg = function() end, info = function() end, warn = function() end },
@@ -127,7 +136,9 @@ function run_step(step)
   elseif step == "turn" then
     pct = 0.0398
     plugin:onPageUpdate(); plugin:onPageUpdate(); plugin:onPosUpdate()
-    assert(#tasks == 1, "page turns must coalesce into one send")
+    local sends = 0
+    for _, t in ipairs(tasks) do if t.f == plugin.flush then sends = sends + 1 end end
+    assert(sends == 1, "page turns must coalesce into one send")
     clock = clock + 30; run_due()
   elseif step == "hide" then
     menu("Hide book title and author").callback()
@@ -143,6 +154,14 @@ function run_step(step)
     -- Once the away address worked, it is tried first next time.
     pct = 0.0431
     plugin:sendProgress(true)
+  elseif step == "update_check" then
+    plugin.path = update_dir
+    plugin:checkForUpdate(true)
+  elseif step == "update_auto_skipped" then
+    -- The automatic check runs at most once a day.
+    local before = confirms
+    plugin:checkForUpdate(false)
+    assert(confirms == before, "automatic check ran twice in a day")
   elseif step == "close" then
     plugin:onCloseDocument()
   end

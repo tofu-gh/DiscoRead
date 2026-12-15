@@ -29,9 +29,15 @@ jobs:
         run: |
           version=$(sed -n 's/^[[:space:]]*Version[[:space:]]*= "\(.*\)"/\1/p' companion/server.go)
           test -n "$version"
+          plugin=$(sed -n 's/^local VERSION = "\(.*\)"/\1/p' discoread.koplugin/main.lua)
+          meta=$(sed -n 's/^[[:space:]]*version = "\(.*\)",/\1/p' discoread.koplugin/_meta.lua)
+          if [ "$plugin" != "$version" ] || [ "$meta" != "$version" ]; then
+            echo "::error::Versions differ: helper $version, plugin main.lua $plugin, _meta.lua $meta"
+            exit 1
+          fi
           echo "tag=v$version" >> "$GITHUB_OUTPUT"
           if git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null; then
-            echo "::error::v$version is already released. Raise Version in companion/server.go first."
+            echo "::error::v$version is already released. Raise the version first."
             exit 1
           fi
 

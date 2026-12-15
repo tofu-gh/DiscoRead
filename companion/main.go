@@ -25,6 +25,8 @@ func main() {
 	remote := flag.String("remote", "", `address for when away from home, such as https://my-mac.tail1234.ts.net ("none" to remove)`)
 	localPairing := flag.Bool("allow-local-pairing", false, "allow pairing KOReader running on this same computer")
 	setup := flag.Bool("setup", false, "ask for the away-from-home address again")
+	update := flag.Bool("update", false, "install the newest DiscoRead, if there is one")
+	noUpdateCheck := flag.Bool("no-update-check", false, "don't check GitHub for a newer DiscoRead at startup")
 	flag.Parse()
 	log.SetFlags(log.Ltime)
 
@@ -37,6 +39,30 @@ func main() {
 		}
 		fmt.Println("All e-readers have been unpaired.")
 		return
+	}
+
+	updater := NewUpdater()
+	switch {
+	case *update:
+		r, err := updater.Latest()
+		if err != nil {
+			fmt.Printf("Couldn't check for updates: %v\n", err)
+		} else if !NewerVersion(r.Tag, Version) {
+			fmt.Printf("DiscoRead %s is the newest version.\n", Version)
+		} else if installAndReport(updater, r, os.Stdout) {
+			restartOrExit(updater.Exe)
+		}
+	case !*noUpdateCheck && isInteractive():
+		if r, err := updater.LatestWithin(5 * time.Second); err == nil && OfferUpdate(updater, r, true, os.Stdin, os.Stdout) {
+			restartOrExit(updater.Exe)
+		}
+	case !*noUpdateCheck:
+		// Started by the system (a login item or service): mention updates in the log.
+		go func() {
+			if r, err := updater.Latest(); err == nil {
+				OfferUpdate(updater, r, false, nil, os.Stdout)
+			}
+		}()
 	}
 
 	id := firstNonEmpty(*clientID, os.Getenv("DISCOREAD_CLIENT_ID"), cfg.ClientID, DefaultClientID)
@@ -139,4 +165,13 @@ func firstNonEmpty(values ...string) string {
 func waitBeforeExit() {
 	fmt.Println("\nPress Return to close.")
 	_, _ = fmt.Scanln()
+}
+
+func restartOrExit(exe string) {
+	fmt.Println("  Restarting…")
+	if err := restart(exe); err != nil {
+		fmt.Printf("  Couldn't restart (%v). Open DiscoRead again.\n", err)
+		waitBeforeExit()
+		os.Exit(0)
+	}
 }

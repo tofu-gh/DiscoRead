@@ -214,14 +214,25 @@ Everything is under **Tools ▸ Discord status**:
 - **Hide book title and author:** shows only "Reading a book" and your progress.
 - **Away-from-home address:** the optional Tailscale address from [Step 4](#step-4-optional-reading-away-from-home).
 - **Disconnect:** unpairs this e-reader.
+- **Check for updates** and **Check for updates automatically:** see [Updating](#updating).
 
 To unpair every e-reader from the computer, run the helper once with `-forget-devices`.
 
+## Updating
+
+Both parts update themselves from this repository's releases, betas included.
+
+- **Plugin:** once a day, when Wi‑Fi is already on, KOReader checks for a newer version and asks before updating. It downloads the new files, checks them, replaces the old ones, then offers to restart KOReader. To check now, go to **Tools ▸ Discord status ▸ Check for updates**. To stop the daily check, turn off **Check for updates automatically** in the same menu.
+- **Helper:** each time it starts in a window, it checks for a newer version and asks **Update now? [Y/n]**. It verifies the download against the release's checksums, replaces itself and restarts. To update on demand, run it with `-update`. When it runs at login without a window, it only notes the new version in its output.
+
+Update both parts when you can. Your pairing and settings are kept.
+
 ## Privacy and battery
 
-- The plugin sends the title, authors, ISBN and progress only to the helper on your own network. It never contacts Discord or any other server itself.
+- The plugin sends the title, authors, ISBN and progress only to the helper on your own network. Apart from checking GitHub for updates, it contacts no other server.
 - The helper looks up covers on Open Library and Apple Books. Covers are shown through the wsrv.nl image proxy, which pads them to Discord's square frame.
-- The plugin never turns on Wi‑Fi by itself. It sends at most one update every 30 seconds while you turn pages, and backs off for 2 minutes if the computer isn't reachable.
+- The plugin and helper each check GitHub for updates: the plugin at most once a day, the helper when it starts. They send nothing about you or your reading.
+- The plugin never turns on Wi‑Fi by itself. It sends at most one update every 30 seconds while you turn pages, and backs off for 5 minutes if the computer isn't reachable.
 - Pairing tokens are stored as hashes in the helper's settings file:
   - Windows: `%AppData%\DiscoRead\config.json`
   - macOS: `~/Library/Application Support/DiscoRead/config.json`
@@ -235,7 +246,7 @@ The status title comes from the application's name. Discord adds its own "Playin
 
 1. Create the application at <https://discord.com/developers/applications> and name it `Reading`.
 2. Under **Rich Presence ▸ Art Assets**, upload an image with the key `koreader`. It's shown when no cover is found, or when the title is hidden.
-3. To publish a release, add the application ID as a repository variable named `DISCORD_CLIENT_ID` (**Settings ▸ Secrets and variables ▸ Actions ▸ Variables**). Then raise `Version` in `companion/server.go` and run the **Release** workflow from the **Actions** tab. It tests, builds every download, and publishes the release.
+3. To publish a release, add the application ID as a repository variable named `DISCORD_CLIENT_ID` (**Settings ▸ Secrets and variables ▸ Actions ▸ Variables**). Then raise the version in all three places it appears (`companion/server.go`, and `discoread.koplugin/main.lua` and `_meta.lua`) and run the **Release** workflow from the **Actions** tab. It tests, builds every download, and publishes the release.
 
 To build locally instead, pass the application ID to `build.sh`:
 
@@ -259,6 +270,8 @@ Helper options:
 | Option | What it does |
 |---|---|
 | `-setup` | Asks for the away-from-home address again. |
+| `-update` | Installs the newest version, if there is one. |
+| `-no-update-check` | Doesn't check for a newer version at startup. |
 | `-remote <address>` | Sets the away-from-home address without asking. `-remote none` removes it. |
 | `-forget-devices` | Unpairs every e-reader, then exits. |
 | `-allow-local-pairing` | Allows pairing from the same computer, for KOReader on Linux or macOS. Don't combine it with Funnel. |

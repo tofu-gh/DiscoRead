@@ -15,6 +15,10 @@ local logger = require("logger")
 local _ = require("gettext")
 local T = require("ffi/util").template
 
+local VERSION = "0.1.3"
+local REPO = "tofu-gh/DiscoRead"
+local UPDATE_CHECK_INTERVAL = 24 * 60 * 60
+
 local SETTINGS_KEY = "discoread"
 local DEFAULT_PORT = 7732
 local DISCOVERY_PORT = 7733
@@ -120,6 +124,20 @@ function DiscoRead:addToMainMenu(menu_items)
                     self:saveSettings()
                     touchmenu:updateItems()
                     notify(_("Disconnected. Your Discord status will no longer change."))
+                end,
+            },
+            {
+                text = T(_("Check for updates (version %1)"), VERSION),
+                keep_menu_open = true,
+                callback = function() self:checkForUpdate(true) end,
+            },
+            {
+                text = _("Check for updates automatically"),
+                help_text = _("Once a day, when Wi‑Fi is already on."),
+                checked_func = function() return self.settings.auto_update ~= false end,
+                callback = function()
+                    self.settings.auto_update = self.settings.auto_update == false
+                    self:saveSettings()
                 end,
             },
             {
@@ -587,11 +605,165 @@ function DiscoRead:clearPresence()
     self.last_percent = nil
 end
 
+-- ── Updates ─────────────────────────────────────────────────────────────────
+
+local function versionParts(v)
+    local parts = {}
+    for n in tostring(v):gsub("^v", ""):gsub("[-+].*$", ""):gmatch("%d+") do
+        parts[#parts + 1] = tonumber(n)
+    end
+    return parts
+end
+
+-- True when version a is newer than version b.
+local function isNewer(a, b)
+    local x, y = versionParts(a), versionParts(b)
+    for i = 1, math.max(#x, #y) do
+        local p, q = x[i] or 0, y[i] or 0
+        if p ~= q then return p > q end
+    end
+    return false
+end
+DiscoRead.isNewer = isNewer -- for tests
+
+-- GET over HTTPS, following redirects. Returns the body, or nil and a reason.
+function DiscoRead:fetch(url)
+    local https = require("ssl.https")
+    local ltn12 = require("ltn12")
+    local socketutil = require("socketutil")
+    for _hop = 1, 5 do
+        local chunks = {}
+        socketutil:set_timeout(10, 30)
+        local ok, _r, code, headers = pcall(https.request, {
+            url = url,
+            method = "GET",
+            redirect = false,
+            headers = { ["User-Agent"] = "DiscoRead-KOReader/" .. VERSION },
+            sink = ltn12.sink.table(chunks),
+        })
+        socketutil:reset_timeout()
+        if not ok or type(code) ~= "number" then return nil, tostring(code or _r) end
+        local location = headers and (headers.location or headers.Location)
+        if code >= 300 and code < 400 and location then
+            url = location
+        elseif code == 200 then
+            return table.concat(chunks)
+        else
+            return nil, "HTTP " .. code
+        end
+    end
+    return nil, "too many redirects"
+end
+
+function DiscoRead:fetchJSON(url)
+    local body, err = self:fetch(url)
+    if not body then return nil, err end
+    local ok, value = pcall(require("json").decode, body)
+    if ok and type(value) == "table" then return value end
+    return nil, "unreadable reply"
+end
+
+-- The newest published release (betas included), or nil and a reason.
+function DiscoRead:latestRelease()
+    local releases, err = self:fetchJSON("https://api.github.com/repos/" .. REPO .. "/releases?per_page=10")
+    if not releases then return nil, err end
+    local best
+    for _i, release in ipairs(releases) do
+        if type(release) == "table" and not release.draft and type(release.tag_name) == "string"
+                and (not best or isNewer(release.tag_name, best.tag_name)) then
+            best = release
+        end
+    end
+    if not best then return nil, "no releases" end
+    return best
+end
+
+function DiscoRead:checkForUpdate(manual)
+    if not manual then
+        if self.settings.auto_update == false or not self:isOnline() then return end
+        if os.time() - (self.settings.last_update_check or 0) < UPDATE_CHECK_INTERVAL then return end
+    end
+    local function check()
+        self.settings.last_update_check = os.time()
+        self:saveSettings()
+        local release, err = self:latestRelease()
+        if not release then
+            if manual then notify(T(_("Couldn't check for updates (%1)."), tostring(err)), 5) end
+            return
+        end
+        if not isNewer(release.tag_name, VERSION) then
+            if manual then notify(T(_("DiscoRead is up to date (version %1)."), VERSION)) end
+            return
+        end
+        local new_version = release.tag_name:gsub("^v", "")
+        local ConfirmBox = require("ui/widget/confirmbox")
+        UIManager:show(ConfirmBox:new{
+            text = T(_("DiscoRead %1 is available. You have %2.\n\nUpdate the plugin now? Remember to update the helper on your computer too."), new_version, VERSION),
+            ok_text = _("Update"),
+            ok_callback = function() self:installUpdate(release.tag_name) end,
+        })
+    end
+    if manual then
+        local ok, NetworkMgr = pcall(require, "ui/network/manager")
+        if ok and NetworkMgr.runWhenOnline then return NetworkMgr:runWhenOnline(check) end
+    end
+    check()
+end
+
+-- Replaces this plugin's files with the ones from release tag. Every file is
+-- downloaded and checked before any is replaced.
+function DiscoRead:installUpdate(tag)
+    local dir = self.path
+    if not dir then
+        return notify(_("Couldn't find the plugin's folder, so it wasn't updated."), 5)
+    end
+    local listing, err = self:fetchJSON("https://api.github.com/repos/" .. REPO .. "/contents/discoread.koplugin?ref=" .. tag)
+    if not listing then
+        return notify(T(_("Update failed: %1"), tostring(err)), 5)
+    end
+    local files = {}
+    for _i, entry in ipairs(listing) do
+        if type(entry) == "table" and entry.type == "file" and type(entry.name) == "string"
+                and entry.name:match("^[%w_%-%.]+$") and type(entry.download_url) == "string" then
+            local body, fetch_err = self:fetch(entry.download_url)
+            if not body then
+                return notify(T(_("Update failed: %1"), tostring(fetch_err)), 5)
+            end
+            if entry.name:match("%.lua$") then
+                local compiled, syntax_err = loadstring(body, entry.name)
+                if not compiled then
+                    logger.warn("DiscoRead: update rejected:", syntax_err)
+                    return notify(_("The update didn't pass its check, so nothing was changed."), 5)
+                end
+            end
+            files[#files + 1] = { name = entry.name, body = body }
+        end
+    end
+    local has_main = false
+    for _i, f in ipairs(files) do if f.name == "main.lua" then has_main = true end end
+    if not has_main then
+        return notify(_("The update looked incomplete, so nothing was changed."), 5)
+    end
+    for _i, f in ipairs(files) do
+        local out = io.open(dir .. "/" .. f.name .. ".new", "wb")
+        if not out then
+            return notify(_("Couldn't write to the plugin's folder, so nothing was changed."), 5)
+        end
+        out:write(f.body)
+        out:close()
+    end
+    for _i, f in ipairs(files) do
+        os.rename(dir .. "/" .. f.name .. ".new", dir .. "/" .. f.name)
+    end
+    UIManager:askForRestart(T(_("DiscoRead was updated to %1. Restart KOReader to use it."), tag:gsub("^v", "")))
+end
+
 -- ── Reader events ───────────────────────────────────────────────────────────
 
 function DiscoRead:onReaderReady()
     self.quiet_until = 0
     UIManager:nextTick(function() self:sendProgress(true) end)
+    UIManager:scheduleIn(15, function() self:checkForUpdate(false) end)
 end
 
 function DiscoRead:onPageUpdate() self:scheduleSend() end

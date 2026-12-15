@@ -14,7 +14,7 @@ procs.append(discord)
 time.sleep(0.3)
 env = {**os.environ, "TMPDIR": tmp, "XDG_RUNTIME_DIR": "", "XDG_CONFIG_HOME": os.path.join(tmp, "cfg"), "HOME": tmp}
 helper_log = os.path.join(tmp, "helper.log")
-helper = subprocess.Popen([binary, "-client-id", "123", "-port", "17732", "-allow-local-pairing"], env=env, stdout=open(helper_log, "w"), stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+helper = subprocess.Popen([binary, "-client-id", "123", "-port", "17732", "-allow-local-pairing", "-no-update-check"], env=env, stdout=open(helper_log, "w"), stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
 procs.append(helper)
 code = None
 for _ in range(100):
@@ -66,6 +66,17 @@ g.py_json_decode = lambda s: lua.table_from(json.loads(s), recursive=True)
 g.py_json_encode = lambda t: json.dumps(to_py(t))
 g.PAIR_CODE = code
 g.plugin_path = os.path.join(root, "discoread.koplugin/main.lua")
+
+# A copy of the plugin for the updater to replace, and a fake GitHub.
+import shutil
+update_dir = os.path.join(tmp, "plugins", "discoread.koplugin")
+shutil.copytree(os.path.join(root, "discoread.koplugin"), update_dir)
+mode_file = os.path.join(tmp, "github_mode")
+open(mode_file, "w").write("broken")
+github = subprocess.Popen([sys.executable, os.path.join(root, "tests/fake_github.py"), "17740", update_dir, mode_file])
+procs.append(github)
+time.sleep(0.3)
+g.update_dir = update_dir
 lua.execute(open(os.path.join(root, "tests/koreader_stubs.lua")).read())
 
 run = lua.eval("run_step")
@@ -113,10 +124,23 @@ run("connect_ip")
 assert lua.eval("notes[#notes]").startswith("Connected to"), lua.eval("notes[#notes]")
 assert lua.eval("saved.discoread.remote") == "https://example.ts.net"
 
+# Updates: a broken download changes nothing; a good one replaces the files.
+original = open(os.path.join(update_dir, "main.lua")).read()
+run("update_check")
+assert "didn't pass its check" in lua.eval("notes[#notes]"), lua.eval("notes[#notes]")
+assert open(os.path.join(update_dir, "main.lua")).read() == original
+assert not os.path.exists(os.path.join(update_dir, "main.lua.new"))
+open(mode_file, "w").write("good")
+lua.execute("clock = clock + 2 * 24 * 60 * 60")
+run("update_check")
+assert 'local VERSION = "0.2.0"' in open(os.path.join(update_dir, "main.lua")).read()
+assert "updated to 0.2.0" in (lua.eval("restart_message") or ""), lua.eval("restart_message")
+run("update_auto_skipped")
+
 # A device the helper has forgotten is told to reconnect, and stops sending.
 subprocess.run([binary, "-forget-devices"], env=env, capture_output=True)
 helper.terminate(); helper.wait()
-helper = subprocess.Popen([binary, "-port", "17732", "-allow-local-pairing"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+helper = subprocess.Popen([binary, "-port", "17732", "-allow-local-pairing", "-no-update-check"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 procs.append(helper)
 time.sleep(0.5)
 run("open")
@@ -127,11 +151,11 @@ assert "not right" in lua.eval("notes[#notes]")
 
 # Pairing through Funnel arrives from localhost and must be refused.
 helper.terminate(); helper.wait()
-helper = subprocess.Popen([binary, "-port", "17732"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+helper = subprocess.Popen([binary, "-port", "17732", "-no-update-check"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 procs.append(helper)
 time.sleep(0.5)
 run("connect")
 assert "connect for the first time on the same Wi‑Fi" in lua.eval("notes[#notes]"), lua.eval("notes[#notes]")
 
 helper.terminate(); discord.terminate()
-print("end-to-end passed: discovery, pairing, status, page turns, hidden title, typed IP with away address, skipped away question, Funnel pairing refused, away-from-home fallback over HTTPS, clear, unpair, wrong code")
+print("end-to-end passed: discovery, pairing, status, page turns, hidden title, typed IP with away address, skipped away question, Funnel pairing refused, plugin update (broken rejected, good installed), away-from-home fallback over HTTPS, clear, unpair, wrong code")
