@@ -76,10 +76,14 @@ Unzip the file and run `./discoread` in a terminal.
    - **PocketBook:** `applications/koreader/plugins/`
    - **Android and BOOX:** `koreader/plugins/` on internal storage
 
-   Copy the folder itself, so you end up with `plugins/discoread.koplugin/main.lua`. Kobo, Kindle and PocketBook show up as a drive when plugged in by USB.
+   Copy the folder itself, so you end up with `plugins/discoread.koplugin/main.lua`. Kobo, Kindle and PocketBook show up as a drive when plugged in by USB. For Android or BOOX with a Mac, see [Copying to an Android or BOOX device from a Mac](#copying-to-an-android-or-boox-device-from-a-mac).
 2. Restart KOReader.
 3. Open a book, then go to **Tools ▸ Discord status ▸ Connect to computer…**
 4. Type the 4-digit code from the helper window.
+
+That's it. Your status updates as you read, clears when you close the book or the device sleeps, and clears itself after 10 minutes without reading.
+
+**If your computer isn't found automatically** (common on Kindle, whose firewall blocks the reply), type the address the helper window shows, such as `192.168.1.20`.
 
 #### Copying to an Android or BOOX device from a Mac
 
@@ -89,10 +93,6 @@ Android devices don't show up in Finder. Use one of these:
 - **Over Wi‑Fi, on BOOX:** open **BooxDrop** on the BOOX, open the address it shows in your Mac's browser, and upload `discoread.koplugin.zip`. Then, in the BOOX file manager, unzip it and move the `discoread.koplugin` folder into `koreader/plugins/`.
 
 On Windows and Linux, the device usually appears in the file manager once you choose **File transfer** on it.
-
-That's it. Your status updates as you read, clears when you close the book or the device sleeps, and clears itself after 10 minutes without reading.
-
-**If your computer isn't found automatically** (common on Kindle, whose firewall blocks the reply), type the address the helper window shows, such as `192.168.1.20`.
 
 ## Optional: reading away from home with Tailscale
 
