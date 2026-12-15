@@ -1,0 +1,477 @@
+--[[--
+Discord status for KOReader.
+
+Shows the book you are reading, its author, cover and your progress as your
+Discord status. KOReader sends this to the DiscoRead helper on a computer where
+Discord is open; the helper finds the cover and talks to Discord. Works the
+same on Kobo, Kindle, PocketBook, BOOX and other Android readers, and Linux.
+]]
+
+local Device = require("device")
+local InfoMessage = require("ui/widget/infomessage")
+local UIManager = require("ui/uimanager")
+local WidgetContainer = require("ui/widget/container/widgetcontainer")
+local logger = require("logger")
+local _ = require("gettext")
+local T = require("ffi/util").template
+
+local SETTINGS_KEY = "discoread"
+local DEFAULT_PORT = 7732
+local DISCOVERY_PORT = 7733
+local DISCOVERY_SECONDS = 2
+local QUIET_SECONDS = 4        -- wait for page turns to settle
+local MIN_INTERVAL = 30        -- never send more often than this while reading
+local REPEAT_INTERVAL = 300    -- resend unchanged progress this often
+local FAILURE_BACKOFF = 120    -- after an unreachable computer, stay quiet this long
+
+local DiscoRead = WidgetContainer:extend{
+    name = "discoread",
+    is_doc_only = false,
+}
+
+function DiscoRead:init()
+    self.settings = G_reader_settings:readSetting(SETTINGS_KEY, {})
+    if self.settings.enabled == nil then self.settings.enabled = true end
+    self.last_sent = 0
+    self.last_percent = nil
+    self.quiet_until = 0
+    self.flush_scheduled = false
+    self.flush = function()
+        self.flush_scheduled = false
+        self:sendProgress()
+    end
+    self.ui.menu:registerToMainMenu(self)
+end
+
+function DiscoRead:saveSettings()
+    G_reader_settings:saveSetting(SETTINGS_KEY, self.settings)
+end
+
+function DiscoRead:isPaired()
+    return self.settings.server ~= nil and self.settings.token ~= nil
+end
+
+local function notify(text, timeout)
+    UIManager:show(InfoMessage:new{ text = text, timeout = timeout or 3 })
+end
+
+-- ── Menu ────────────────────────────────────────────────────────────────────
+
+function DiscoRead:addToMainMenu(menu_items)
+    menu_items.discoread = {
+        text = _("Discord status"),
+        sorting_hint = "tools",
+        sub_item_table = {
+            {
+                text_func = function()
+                    if self:isPaired() then
+                        return T(_("Connected to %1"), self.settings.computer or self.settings.server)
+                    end
+                    return _("Connect to computer…")
+                end,
+                keep_menu_open = true,
+                callback = function(touchmenu)
+                    self.touchmenu = touchmenu
+                    self:connect()
+                end,
+            },
+            {
+                text = _("Show reading on Discord"),
+                enabled_func = function() return self:isPaired() end,
+                checked_func = function() return self.settings.enabled end,
+                callback = function()
+                    self.settings.enabled = not self.settings.enabled
+                    self:saveSettings()
+                    if self.settings.enabled then
+                        self:sendProgress(true)
+                    else
+                        self:clearPresence()
+                    end
+                end,
+            },
+            {
+                text = _("Hide book title and author"),
+                help_text = _("Show only \"Reading a book\" and your progress."),
+                enabled_func = function() return self:isPaired() end,
+                checked_func = function() return self.settings.hide_title end,
+                callback = function()
+                    self.settings.hide_title = not self.settings.hide_title
+                    self:saveSettings()
+                    self:sendProgress(true)
+                end,
+            },
+            {
+                text = _("Disconnect"),
+                enabled_func = function() return self:isPaired() end,
+                keep_menu_open = true,
+                callback = function(touchmenu)
+                    self:clearPresence()
+                    self.settings.server, self.settings.token, self.settings.computer = nil, nil, nil
+                    self:saveSettings()
+                    touchmenu:updateItems()
+                    notify(_("Disconnected. Your Discord status will no longer change."))
+                end,
+            },
+            {
+                text = _("Help"),
+                keep_menu_open = true,
+                callback = function()
+                    notify(_([[1. On a computer where Discord is open, run the DiscoRead helper.
+2. Make sure this device is on the same Wi‑Fi.
+3. Tap "Connect to computer…" and type the 4-digit code the helper shows.
+
+If the computer is not found, type the address the helper shows instead.]]), 15)
+                end,
+            },
+        },
+    }
+end
+
+-- ── Pairing ─────────────────────────────────────────────────────────────────
+
+function DiscoRead:connect()
+    local ok, NetworkMgr = pcall(require, "ui/network/manager")
+    if ok and NetworkMgr.runWhenOnline then
+        -- The user asked for this, so turning Wi‑Fi on is welcome here.
+        NetworkMgr:runWhenOnline(function() self:searchComputers() end)
+    else
+        self:searchComputers()
+    end
+end
+
+function DiscoRead:searchComputers()
+    local searching = InfoMessage:new{ text = _("Looking for DiscoRead on your network…") }
+    UIManager:show(searching)
+    UIManager:forceRePaint()
+    local found = self:discover()
+    UIManager:close(searching)
+
+    if #found == 1 then
+        self:askCode(found[1])
+    elseif #found > 1 then
+        local ButtonDialog = require("ui/widget/buttondialog")
+        local dialog
+        local buttons = {}
+        for _i, computer in ipairs(found) do
+            buttons[#buttons + 1] = {{
+                text = computer.name,
+                callback = function()
+                    UIManager:close(dialog)
+                    self:askCode(computer)
+                end,
+            }}
+        end
+        buttons[#buttons + 1] = {{
+            text = _("Enter address…"),
+            callback = function()
+                UIManager:close(dialog)
+                self:askAddress()
+            end,
+        }}
+        dialog = ButtonDialog:new{ title = _("Choose your computer"), buttons = buttons }
+        UIManager:show(dialog)
+    else
+        self:askAddress(_("No computer found automatically. Type the address the DiscoRead helper shows, such as 192.168.1.20"))
+    end
+end
+
+-- Broadcast "DISCOREAD?" and collect replies for a couple of seconds.
+function DiscoRead:discover()
+    local socket = require("socket")
+    local found, seen = {}, {}
+    local udp = socket.udp()
+    if not udp then return found end
+    udp:setsockname("*", 0)
+    udp:setoption("broadcast", true)
+    udp:settimeout(0.25)
+    local started = socket.gettime()
+    local sends = 0
+    while socket.gettime() - started < DISCOVERY_SECONDS do
+        if sends == 0 or (sends == 1 and socket.gettime() - started > DISCOVERY_SECONDS / 2) then
+            udp:sendto("DISCOREAD?", "255.255.255.255", DISCOVERY_PORT)
+            sends = sends + 1
+        end
+        local data, ip = udp:receivefrom()
+        if data and ip and not seen[ip] then
+            local port, name = data:match("^DISCOREAD 1 (%d+) (.+)$")
+            if port then
+                seen[ip] = true
+                found[#found + 1] = { server = "http://" .. ip .. ":" .. port, name = name }
+            end
+        end
+    end
+    udp:close()
+    return found
+end
+
+local function normalizeAddress(text)
+    text = (text or ""):gsub("^%s+", ""):gsub("%s+$", ""):gsub("^https?://", ""):gsub("/.*$", "")
+    if text == "" then return nil end
+    if not text:find(":%d+$") then text = text .. ":" .. DEFAULT_PORT end
+    return "http://" .. text
+end
+
+function DiscoRead:askAddress(description)
+    local InputDialog = require("ui/widget/inputdialog")
+    local dialog
+    dialog = InputDialog:new{
+        title = _("Computer address"),
+        description = description,
+        input = self.settings.server and self.settings.server:gsub("^http://", ""):gsub(":" .. DEFAULT_PORT .. "$", "") or "",
+        buttons = {{
+            { text = _("Cancel"), id = "close", callback = function() UIManager:close(dialog) end },
+            {
+                text = _("Next"),
+                is_enter_default = true,
+                callback = function()
+                    local server = normalizeAddress(dialog:getInputText())
+                    UIManager:close(dialog)
+                    if not server then return end
+                    local ok, _code, body = self:request(server, nil, "GET", "/healthcheck")
+                    if ok and body and body.app == "discoread" then
+                        self:askCode{ server = server, name = body.name or server }
+                    else
+                        notify(T(_("DiscoRead is not answering at %1. Is the helper running, and on the same Wi‑Fi?"), server), 6)
+                    end
+                end,
+            },
+        }},
+    }
+    UIManager:show(dialog)
+    dialog:onShowKeyboard()
+end
+
+function DiscoRead:askCode(computer)
+    local InputDialog = require("ui/widget/inputdialog")
+    local dialog
+    dialog = InputDialog:new{
+        title = T(_("Connect to %1"), computer.name),
+        description = _("Type the 4-digit code shown by DiscoRead on that computer."),
+        input_type = "number",
+        buttons = {{
+            { text = _("Cancel"), id = "close", callback = function() UIManager:close(dialog) end },
+            {
+                text = _("Connect"),
+                is_enter_default = true,
+                callback = function()
+                    local code = dialog:getInputText()
+                    UIManager:close(dialog)
+                    self:pair(computer, code)
+                end,
+            },
+        }},
+    }
+    UIManager:show(dialog)
+    dialog:onShowKeyboard()
+end
+
+function DiscoRead:pair(computer, code)
+    local ok, status, body = self:request(computer.server, nil, "POST", "/pair", {
+        code = code,
+        device = Device.model or "e-reader",
+    })
+    if ok and body and body.token then
+        self.settings.server = computer.server
+        self.settings.token = body.token
+        self.settings.computer = body.name or computer.name
+        self.settings.enabled = true
+        self:saveSettings()
+        self.quiet_until = 0
+        notify(T(_("Connected to %1. Open a book to show it on Discord."), self.settings.computer))
+        if self.touchmenu then self.touchmenu:updateItems() end
+        self:sendProgress(true)
+    elseif status == 403 then
+        notify(_("That code is not right. Check the code in the DiscoRead window and try again."), 5)
+    else
+        notify(T(_("Could not connect (%1)."), tostring(status)), 5)
+    end
+end
+
+-- ── Transport ───────────────────────────────────────────────────────────────
+
+function DiscoRead:isOnline()
+    local ok, NetworkMgr = pcall(require, "ui/network/manager")
+    if not ok then return true end
+    -- Never turn Wi‑Fi on or prompt for it just for a status update.
+    for _i, method in ipairs({ "isOnline", "isConnected" }) do
+        if type(NetworkMgr[method]) == "function" then
+            local called, online = pcall(NetworkMgr[method], NetworkMgr)
+            if called then return online end
+        end
+    end
+    return true
+end
+
+-- Returns ok, status code, decoded JSON body.
+function DiscoRead:request(server, token, method, path, payload)
+    local http = require("socket.http")
+    local ltn12 = require("ltn12")
+    local socketutil = require("socketutil")
+    local JSON = require("json")
+
+    local body = payload and JSON.encode(payload) or nil
+    local headers = { ["Accept"] = "application/json" }
+    if body then
+        headers["Content-Type"] = "application/json"
+        headers["Content-Length"] = tostring(#body)
+    end
+    if token then headers["Authorization"] = "Bearer " .. token end
+
+    local chunks = {}
+    socketutil:set_timeout(2, 3)
+    local ok, _r, code = pcall(http.request, {
+        url = server .. path,
+        method = method,
+        headers = headers,
+        source = body and ltn12.source.string(body) or nil,
+        sink = ltn12.sink.table(chunks),
+    })
+    socketutil:reset_timeout()
+
+    if not ok or type(code) ~= "number" then
+        logger.dbg("DiscoRead: request failed:", _r, code)
+        return false, code
+    end
+    local decoded
+    local text = table.concat(chunks)
+    if text ~= "" then
+        local parsed, value = pcall(JSON.decode, text)
+        if parsed then decoded = value end
+    end
+    return code >= 200 and code < 300, code, decoded
+end
+
+-- ── Book state ──────────────────────────────────────────────────────────────
+
+function DiscoRead:currentPercent()
+    local reader = self.ui.paging or self.ui.rolling
+    if not reader or not reader.getLastPercent then return nil end
+    local ok, percent = pcall(reader.getLastPercent, reader)
+    if ok and type(percent) == "number" then
+        return math.floor(percent * 10000 + 0.5) / 10000
+    end
+end
+
+local function findISBN(identifiers)
+    if type(identifiers) ~= "string" then return nil end
+    local compact = identifiers:gsub("[%s%-]", "")
+    return compact:match("97[89]%d%d%d%d%d%d%d%d%d%d")
+        or compact:match("[Ii][Ss][Bb][Nn]:?(%d%d%d%d%d%d%d%d%d[%dXx])")
+end
+
+function DiscoRead:bookPayload()
+    local document = self.ui.document
+    if not document or not document.file then return nil end
+
+    local book = self.ui.doc_settings and self.ui.doc_settings:readSetting("partial_md5_checksum")
+    if not book then
+        local ok, util = pcall(require, "util")
+        if ok and util.partialMD5 then book = util.partialMD5(document.file) end
+    end
+
+    local props = self.ui.doc_props
+    if not props and document.getProps then
+        local ok, result = pcall(document.getProps, document)
+        props = ok and result or nil
+    end
+    props = props or {}
+    local authors = {}
+    if type(props.authors) == "string" then
+        for name in props.authors:gmatch("[^\n]+") do
+            authors[#authors + 1] = name
+        end
+    end
+    local title = props.display_title or props.title
+    if not title or title == "" then
+        title = document.file:match("([^/]+)$"):gsub("%.[^.]+$", "")
+    end
+
+    return {
+        book = book or document.file,
+        title = title,
+        -- Omit an empty list: KOReader's JSON encoder writes {} for it.
+        authors = #authors > 0 and authors or nil,
+        isbn = findISBN(props.identifiers),
+        percent = self:currentPercent(),
+        hide_title = self.settings.hide_title or false,
+        device = Device.model,
+    }
+end
+
+-- ── Sending ─────────────────────────────────────────────────────────────────
+
+function DiscoRead:sendProgress(force)
+    if not self.settings.enabled or not self:isPaired() or not self.ui.document then return end
+    local now = os.time()
+    if now < self.quiet_until or not self:isOnline() then return end
+
+    local payload = self:bookPayload()
+    if not payload then return end
+    if not force and payload.percent == self.last_percent and now - self.last_sent < REPEAT_INTERVAL then
+        return
+    end
+
+    local ok, status = self:request(self.settings.server, self.settings.token, "POST", "/presence", payload)
+    if ok then
+        self.last_sent = now
+        self.last_percent = payload.percent
+    elseif status == 401 then
+        -- The helper forgot this device: stop until the user connects again.
+        self.settings.token = nil
+        self:saveSettings()
+        notify(_("DiscoRead no longer recognises this device. Connect to the computer again."), 5)
+    else
+        logger.info("DiscoRead: computer unavailable, pausing updates:", status)
+        self.quiet_until = now + FAILURE_BACKOFF
+    end
+end
+
+function DiscoRead:scheduleSend()
+    if not self.settings.enabled or not self:isPaired() or self.flush_scheduled then return end
+    local wait = math.max(QUIET_SECONDS, MIN_INTERVAL - (os.time() - self.last_sent))
+    self.flush_scheduled = true
+    UIManager:scheduleIn(wait, self.flush)
+end
+
+function DiscoRead:clearPresence()
+    UIManager:unschedule(self.flush)
+    self.flush_scheduled = false
+    if self.last_sent == 0 or not self:isPaired() or not self:isOnline() then return end
+    local payload = self:bookPayload() or {}
+    self:request(self.settings.server, self.settings.token, "POST", "/presence/clear", { book = payload.book })
+    self.last_sent = 0
+    self.last_percent = nil
+end
+
+-- ── Reader events ───────────────────────────────────────────────────────────
+
+function DiscoRead:onReaderReady()
+    self.quiet_until = 0
+    UIManager:nextTick(function() self:sendProgress(true) end)
+end
+
+function DiscoRead:onPageUpdate() self:scheduleSend() end
+function DiscoRead:onPosUpdate() self:scheduleSend() end
+
+function DiscoRead:onResume()
+    if self.ui.document then
+        self.quiet_until = 0
+        self:scheduleSend()
+    end
+end
+
+function DiscoRead:onNetworkConnected()
+    self.quiet_until = 0
+    if self.ui.document then self:scheduleSend() end
+end
+
+-- Wi‑Fi usually drops as the device sleeps, so the helper also clears the
+-- status by itself after ten quiet minutes.
+function DiscoRead:onSuspend() self:clearPresence() end
+function DiscoRead:onCloseDocument() self:clearPresence() end
+
+function DiscoRead:onCloseWidget()
+    UIManager:unschedule(self.flush)
+end
+
+return DiscoRead

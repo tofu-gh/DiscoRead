@@ -1,0 +1,112 @@
+-- Minimal stand-ins for the KOReader modules discoread.koplugin uses.
+notes, saved, clock, tasks, next_input = {}, {}, 1000, {}, nil
+os.time = function() return clock end
+
+local JSON = { encode = function(t) return py_json_encode(t) end }
+JSON.decode = function(s) return py_json_decode(s) end
+
+local ltn12 = {
+  source = { string = function(s) local done = false; return function() if done then return nil end done = true return s end end },
+  sink = { table = function(t) return function(chunk) if chunk then t[#t + 1] = chunk end return 1 end end },
+}
+
+local http = { request = function(req)
+  local body = req.source and req.source() or nil
+  local status, text = py_http(req.url, req.method, req.headers, body)
+  if not status then return nil, text end
+  if text and req.sink then req.sink(text) end
+  return 1, status, {}, "HTTP"
+end }
+
+local socket = {
+  gettime = python.eval("__import__('time').monotonic"),
+  udp = function()
+    local u = py_udp()
+    return {
+      setsockname = function() return 1 end, setoption = function() return 1 end, settimeout = function() return 1 end,
+      sendto = function(self, data, ip, port) u.sendto(data, ip, port) return 1 end,
+      receivefrom = function() return u.receivefrom() end,
+      close = function() u.close() end,
+    }
+  end,
+}
+
+local Dialog = {}
+function Dialog:new(o) o = o or {}; o.getInputText = function() return o.text_value end; o.onShowKeyboard = function() end; return o end
+local UIManager = {
+  show = function(_, w)
+    if w.buttons and w.buttons[1] and w.buttons[1][2] then -- an InputDialog: type and press the main button
+      w.text_value = next_input
+      w.buttons[1][2].callback()
+    elseif w.text then
+      notes[#notes + 1] = w.text
+    end
+  end,
+  close = function() end, forceRePaint = function() end,
+  nextTick = function(_, f) f() end,
+  scheduleIn = function(_, s, f) tasks[#tasks + 1] = { at = clock + s, f = f } end,
+  unschedule = function(_, f) for i = #tasks, 1, -1 do if tasks[i].f == f then table.remove(tasks, i) end end end,
+}
+local function run_due()
+  for i = #tasks, 1, -1 do local t = tasks[i]; if t.at <= clock then table.remove(tasks, i); t.f() end end
+end
+
+local stubs = {
+  device = { model = "Kobo Libra 2" },
+  ["ui/widget/infomessage"] = { new = function(_, o) return o end },
+  ["ui/widget/inputdialog"] = Dialog,
+  ["ui/widget/buttondialog"] = Dialog,
+  ["ui/uimanager"] = UIManager,
+  ["ui/widget/container/widgetcontainer"] = { extend = function(_, t) return t end },
+  logger = { dbg = function() end, info = function() end, warn = function() end },
+  gettext = function(s) return s end,
+  ["ffi/util"] = { template = function(s, ...) local a = { ... }; return (s:gsub("%%(%d)", function(i) return tostring(a[tonumber(i)]) end)) end },
+  ["ui/network/manager"] = { isOnline = function() return true end, runWhenOnline = function(_, f) f() end },
+  socketutil = { set_timeout = function() end, reset_timeout = function() end },
+  json = JSON, ltn12 = ltn12, ["socket.http"] = http, socket = socket,
+}
+local real_require = require
+require = function(n) if stubs[n] ~= nil then return stubs[n] end return real_require(n) end
+G_reader_settings = {
+  readSetting = function(_, k, d) if saved[k] == nil then saved[k] = d end return saved[k] end,
+  saveSetting = function(_, k, v) saved[k] = v end,
+}
+
+local Plugin = dofile(plugin_path)
+local menu_items = {}
+local pct = 0.0311
+local ui = { menu = { registerToMainMenu = function(_, p) p:addToMainMenu(menu_items) end } }
+local plugin = setmetatable({ ui = ui }, { __index = Plugin })
+plugin:init()
+
+local function menu(text)
+  for _, item in ipairs(menu_items.discoread.sub_item_table) do
+    local t = item.text or item.text_func()
+    if t == text then return item end
+  end
+end
+
+function run_step(step)
+  if step == "connect" then
+    next_input = PAIR_CODE
+    menu("Connect to computer…").callback({ updateItems = function() end })
+  elseif step == "wrongcode" then
+    next_input = "0000"
+    plugin:connect()
+  elseif step == "open" then
+    ui.document = { file = "/mnt/onboard/Books/Xenos (2015).epub" }
+    ui.doc_settings = { readSetting = function() return "56c4643fb04570b5d01de1e4a565c1a3" end }
+    ui.doc_props = { title = "Xenos", authors = "Dan Abnett", identifiers = "urn:isbn:978-0-85787-069-8" }
+    ui.rolling = { getLastPercent = function() return pct end }
+    plugin:onReaderReady()
+  elseif step == "turn" then
+    pct = 0.0398
+    plugin:onPageUpdate(); plugin:onPageUpdate(); plugin:onPosUpdate()
+    assert(#tasks == 1, "page turns must coalesce into one send")
+    clock = clock + 30; run_due()
+  elseif step == "hide" then
+    menu("Hide book title and author").callback()
+  elseif step == "close" then
+    plugin:onCloseDocument()
+  end
+end

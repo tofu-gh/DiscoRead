@@ -1,0 +1,263 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// fakeDiscord speaks the Discord IPC protocol over an in-memory pipe and
+// records every SET_ACTIVITY it receives.
+type fakeDiscord struct {
+	mu         sync.Mutex
+	activities []map[string]any // nil entry = cleared
+	handshakes int
+	refuse     bool
+}
+
+func (f *fakeDiscord) dial() (io.ReadWriteCloser, error) {
+	client, server := net.Pipe()
+	go func() {
+		defer server.Close()
+		op, msg, err := readFrame(server)
+		if err != nil || op != opHandshake || msg["client_id"] != "123" {
+			return
+		}
+		f.mu.Lock()
+		f.handshakes++
+		refuse := f.refuse
+		f.mu.Unlock()
+		if refuse {
+			_ = writeFrame(server, opClose, map[string]any{"code": 4000, "message": "Invalid Client ID"})
+			return
+		}
+		_ = writeFrame(server, opFrame, map[string]any{"evt": "READY", "cmd": "DISPATCH"})
+		for {
+			_, msg, err := readFrame(server)
+			if err != nil {
+				return
+			}
+			args := msg["args"].(map[string]any)
+			activity, _ := args["activity"].(map[string]any)
+			f.mu.Lock()
+			f.activities = append(f.activities, activity)
+			f.mu.Unlock()
+			_ = writeFrame(server, opFrame, map[string]any{"evt": nil, "cmd": "SET_ACTIVITY", "nonce": msg["nonce"]})
+		}
+	}()
+	return client, nil
+}
+
+func (f *fakeDiscord) last(t *testing.T, n int) map[string]any {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		f.mu.Lock()
+		if len(f.activities) >= n {
+			a := f.activities[n-1]
+			f.mu.Unlock()
+			return a
+		}
+		f.mu.Unlock()
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("expected %d Discord updates", n)
+	return nil
+}
+
+func covers(t *testing.T) *CoverFinder {
+	t.Helper()
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/b/isbn/9780857870698"):
+			w.WriteHeader(200)
+		case strings.HasPrefix(r.URL.Path, "/b/isbn/"):
+			w.WriteHeader(404)
+		case r.URL.Path == "/search.json" && r.URL.Query().Get("title") == "Between Two Fires":
+			w.Write([]byte(`{"docs":[{"cover_i":0},{"cover_i":42}]}`))
+		case r.URL.Path == "/search.json":
+			w.Write([]byte(`{"docs":[]}`))
+		case r.URL.Path == "/search":
+			w.Write([]byte(`{"results":[]}`))
+		}
+	}))
+	t.Cleanup(api.Close)
+	c := NewCoverFinder()
+	c.OpenLibrary, c.OpenLibraryCovers, c.ITunes = api.URL, api.URL, api.URL
+	return c
+}
+
+func setup(t *testing.T) (*fakeDiscord, *Server, *httptest.Server, *string) {
+	fake := &fakeDiscord{}
+	d := NewDiscord("123")
+	d.dial = fake.dial
+	code := new(string)
+	cfgPath := filepath.Join(t.TempDir(), "config.json")
+	s := NewServer(d, covers(t), cfgPath, loadConfig(cfgPath), func(c string) { *code = c })
+	ts := httptest.NewServer(s.Handler())
+	t.Cleanup(ts.Close)
+	return fake, s, ts, code
+}
+
+func post(t *testing.T, url, token string, body any) (int, map[string]any) {
+	t.Helper()
+	data, _ := json.Marshal(body)
+	req, _ := http.NewRequest("POST", url, bytes.NewReader(data))
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var out map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&out)
+	return resp.StatusCode, out
+}
+
+func pair(t *testing.T, ts *httptest.Server, code string) string {
+	status, out := post(t, ts.URL+"/pair", "", map[string]string{"code": code, "device": "Kobo Libra"})
+	if status != 200 {
+		t.Fatalf("pairing failed: %d %v", status, out)
+	}
+	return out["token"].(string)
+}
+
+func TestPairingAndPresence(t *testing.T) {
+	fake, _, ts, code := setup(t)
+
+	if s, _ := post(t, ts.URL+"/presence", "", map[string]any{"title": "x"}); s != 401 {
+		t.Fatalf("unpaired presence should be refused, got %d", s)
+	}
+	if s, _ := post(t, ts.URL+"/pair", "", map[string]string{"code": "wrong"}); s != 403 {
+		t.Fatalf("wrong code should be refused, got %d", s)
+	}
+	used := *code
+	token := pair(t, ts, used)
+	if *code == used {
+		t.Fatal("a used pairing code must be replaced")
+	}
+	if s, _ := post(t, ts.URL+"/pair", "", map[string]string{"code": used}); s != 403 {
+		t.Fatal("a used pairing code must not work twice")
+	}
+
+	pct := 0.4397
+	status, _ := post(t, ts.URL+"/presence", token, PresenceRequest{
+		Book: "abc", Title: "Xenos", Authors: []string{"Dan Abnett"}, Percent: &pct, ISBN: "9780857870698",
+	})
+	if status != 202 {
+		t.Fatalf("presence: %d", status)
+	}
+	a := fake.last(t, 1)
+	if a["details"] != "Xenos" || a["state"] != "by Dan Abnett • 44.0%" {
+		t.Fatalf("unexpected activity %v", a)
+	}
+	assets := a["assets"].(map[string]any)
+	if !strings.Contains(assets["large_image"].(string), "9780857870698") || assets["small_image"] != "koreader" {
+		t.Fatalf("expected ISBN cover, got %v", assets)
+	}
+
+	// Clearing another book leaves the status alone; clearing this one clears it.
+	if _, out := post(t, ts.URL+"/presence/clear", token, map[string]string{"book": "other"}); out["cleared"] != false {
+		t.Fatal("clearing a different book must not clear the status")
+	}
+	if _, out := post(t, ts.URL+"/presence/clear", token, map[string]string{"book": "abc"}); out["cleared"] != true {
+		t.Fatal("clear failed")
+	}
+	if fake.last(t, 2) != nil {
+		t.Fatal("expected a cleared activity")
+	}
+}
+
+func TestHiddenTitleAndSearchCover(t *testing.T) {
+	fake, _, ts, code := setup(t)
+	token := pair(t, ts, *code)
+	pct := 0.031
+	post(t, ts.URL+"/presence", token, PresenceRequest{Book: "b", Title: "Between Two Fires", Authors: []string{"Christopher Buehlman"}, Percent: &pct, HideTitle: true})
+	a := fake.last(t, 1)
+	if a["details"] != "Reading a book" || a["state"] != "3.1%" || a["assets"].(map[string]any)["large_image"] != "koreader" {
+		t.Fatalf("hidden title leaked: %v", a)
+	}
+	post(t, ts.URL+"/presence", token, PresenceRequest{Book: "b", Title: "Between Two Fires: A Novel", Percent: &pct})
+	a = fake.last(t, 2)
+	if !strings.Contains(a["assets"].(map[string]any)["large_image"].(string), "%2Fb%2Fid%2F42-L.jpg") {
+		t.Fatalf("expected the search cover, got %v", a["assets"])
+	}
+}
+
+func TestPairingSurvivesRestartAndBruteForceRotatesCode(t *testing.T) {
+	fake := &fakeDiscord{}
+	d := NewDiscord("123")
+	d.dial = fake.dial
+	cfgPath := filepath.Join(t.TempDir(), "config.json")
+	var code string
+	s1 := NewServer(d, nil, cfgPath, loadConfig(cfgPath), func(c string) { code = c })
+	ts1 := httptest.NewServer(s1.Handler())
+	token := pair(t, ts1, code)
+	ts1.Close()
+
+	s2 := NewServer(d, nil, cfgPath, loadConfig(cfgPath), func(c string) { code = c })
+	ts2 := httptest.NewServer(s2.Handler())
+	defer ts2.Close()
+	if s, _ := post(t, ts2.URL+"/presence", token, PresenceRequest{Title: "x"}); s != 202 {
+		t.Fatalf("pairing lost after restart: %d", s)
+	}
+	before := code
+	for i := 0; i < maxPairFailures; i++ {
+		post(t, ts2.URL+"/pair", "", map[string]string{"code": "zzzz"})
+	}
+	if code == before {
+		t.Fatal("code must rotate after repeated wrong guesses")
+	}
+}
+
+func TestRefusedClientIDIsReported(t *testing.T) {
+	fake := &fakeDiscord{refuse: true}
+	d := NewDiscord("123")
+	d.dial = fake.dial
+	if err := d.SetActivity(&Activity{Details: "x"}); err == nil || !strings.Contains(err.Error(), "Invalid Client ID") {
+		t.Fatalf("expected refusal, got %v", err)
+	}
+}
+
+func TestReconnectAfterDiscordRestart(t *testing.T) {
+	fake := &fakeDiscord{}
+	d := NewDiscord("123")
+	d.dial = fake.dial
+	if err := d.SetActivity(&Activity{Details: "one"}); err != nil {
+		t.Fatal(err)
+	}
+	d.conn.Close() // Discord quits
+	if err := d.SetActivity(&Activity{Details: "two"}); err != nil {
+		t.Fatalf("should reconnect: %v", err)
+	}
+	if fake.handshakes != 2 || fake.last(t, 2)["details"] != "two" {
+		t.Fatal("expected a second handshake and update")
+	}
+}
+
+func TestDiscoveryReply(t *testing.T) {
+	go ServeDiscovery(7732)
+	time.Sleep(100 * time.Millisecond)
+	conn, err := net.DialUDP("udp4", nil, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: DiscoveryPort})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	conn.Write([]byte("DISCOREAD?"))
+	conn.SetReadDeadline(time.Now().Add(time.Second))
+	buf := make([]byte, 64)
+	n, err := conn.Read(buf)
+	if err != nil || !strings.HasPrefix(string(buf[:n]), "DISCOREAD 1 7732 ") {
+		t.Fatalf("bad discovery reply %q %v", buf[:n], err)
+	}
+}
