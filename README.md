@@ -23,34 +23,64 @@ Discord only accepts a status from the Discord app running on the same computer.
 - **The KOReader plugin** (`discoread.koplugin`) on your e-reader. It reports what you're reading.
 - **The DiscoRead helper**, one small file on a computer where Discord is open. It finds the cover and passes everything on to Discord.
 
-Both need to be on the same Wi‑Fi network, unless you add the [optional Tailscale setup](#optional-reading-away-from-home-with-tailscale). Your status shows only while Discord is open on that computer.
+Both need to be on the same Wi‑Fi network, unless you add the [optional Tailscale setup](#step-4-optional-reading-away-from-home). Your status shows only while Discord is open on that computer.
 
 ## Setup (about two minutes)
 
 Everything is on the [releases page](https://github.com/tofu-gh/DiscoRead/releases). DiscoRead is in beta, so the newest version is marked **Pre-release**.
 
-### 1. Install the plugin on your e-reader
+Follow the steps in order. Where a step asks a question, your answer says which part to read next.
 
-1. Download `discoread.koplugin.zip`, unzip it, and copy the `discoread.koplugin` folder into KOReader's `plugins` folder:
-   - **Kobo:** `.adds/koreader/plugins/`
+1. [Install the plugin on your e-reader](#step-1-install-the-plugin-on-your-e-reader)
+2. [Start the helper on your computer](#step-2-start-the-helper-on-your-computer)
+3. [Pair them](#step-3-pair-them)
+4. [Optional: reading away from home](#step-4-optional-reading-away-from-home)
+
+### Step 1: Install the plugin on your e-reader
+
+Download `discoread.koplugin.zip` and unzip it. You'll copy the `discoread.koplugin` folder itself into KOReader's `plugins` folder, so you end up with `plugins/discoread.koplugin/main.lua`. A zip left in `plugins` is ignored.
+
+**Which e-reader do you have?**
+
+- **Kobo, Kindle or PocketBook:** go to [1a](#1a-kobo-kindle-or-pocketbook).
+- **Android or BOOX, with a Mac:** go to [1b](#1b-android-or-boox-with-a-mac).
+- **Android or BOOX, with Windows or Linux:** go to [1c](#1c-android-or-boox-with-windows-or-linux).
+
+#### 1a. Kobo, Kindle or PocketBook
+
+1. Plug the e-reader into your computer by USB. It shows up as a drive.
+2. Copy the `discoread.koplugin` folder into:
+   - **Kobo:** `.adds/koreader/plugins/` (`.adds` is hidden: on a Mac, press Cmd+Shift+. in Finder to show it)
    - **Kindle:** `koreader/plugins/`
    - **PocketBook:** `applications/koreader/plugins/`
-   - **Android and BOOX:** `koreader/plugins/` on internal storage
+3. Eject the e-reader, then go to [Finish step 1](#finish-step-1).
 
-   Copy the folder itself, so you end up with `plugins/discoread.koplugin/main.lua`. A zip left in `plugins` is ignored. Kobo, Kindle and PocketBook show up as a drive when plugged in by USB. For Android or BOOX with a Mac, see [Copying to an Android or BOOX device from a Mac](#copying-to-an-android-or-boox-device-from-a-mac).
-2. Restart KOReader. On Android, use **Exit** in KOReader's menu, then open it again.
-3. Check that **Discord status** now appears in the **Tools** menu (the wrench).
+#### 1b. Android or BOOX, with a Mac
 
-#### Copying to an Android or BOOX device from a Mac
+Android devices don't show up in Finder. **Do you want to use a cable or Wi‑Fi?**
 
-Android devices don't show up in Finder. Use one of these:
+- **Cable:** install [OpenMTP](https://openmtp.ganeshrvel.com) (free). Plug in the device and, when it asks what the USB connection is for, choose **File transfer**. In OpenMTP, open `koreader/plugins/` on internal storage and drag in the `discoread.koplugin` folder.
+- **Wi‑Fi (BOOX only):** open **BooxDrop** on the BOOX, open the address it shows in your Mac's browser, and upload `discoread.koplugin.zip`. Then, in the BOOX file manager, unzip it and move the `discoread.koplugin` folder into `koreader/plugins/`. If unzipping creates a second `discoread.koplugin` folder inside the first, move the inner one into `plugins` instead.
 
-- **Over USB:** install [OpenMTP](https://openmtp.ganeshrvel.com) (free). Plug in the device and, when it asks what the USB connection is for, choose **File transfer**. Open `koreader/plugins/` in OpenMTP and drag in the unzipped `discoread.koplugin` folder.
-- **Over Wi‑Fi, on BOOX:** open **BooxDrop** on the BOOX, open the address it shows in your Mac's browser, and upload `discoread.koplugin.zip`. Then, in the BOOX file manager, unzip it and move the `discoread.koplugin` folder into `koreader/plugins/`.
+Then go to [Finish step 1](#finish-step-1).
 
-On Windows and Linux, the device usually appears in the file manager once you choose **File transfer** on it.
+#### 1c. Android or BOOX, with Windows or Linux
 
-### 2. Start the helper on your computer
+1. Plug in the device. When it asks what the USB connection is for, choose **File transfer**. It appears in your file manager.
+2. Copy the `discoread.koplugin` folder into `koreader/plugins/` on internal storage.
+3. Go to [Finish step 1](#finish-step-1).
+
+#### Finish step 1
+
+1. Restart KOReader. On Android, use **Exit** in KOReader's menu, then open it again. Switching away from the app isn't enough.
+2. Open the **Tools** menu (the wrench).
+
+**Is Discord status in the list?**
+
+- **Yes:** go to [Step 2](#step-2-start-the-helper-on-your-computer).
+- **No:** the folder is in the wrong place. Check that `plugins/discoread.koplugin/main.lua` exists, with no extra folder in between, then restart KOReader again.
+
+### Step 2: Start the helper on your computer
 
 Download the helper for your system. Nothing else needs installing.
 
@@ -61,21 +91,23 @@ Download the helper for your system. Nothing else needs installing.
 | Windows | `discoread-windows-x64.exe` (`discoread-windows-arm64.exe` for ARM PCs) |
 | Linux | `discoread-linux-x64.zip` (`discoread-linux-arm64.zip` for ARM) |
 
-When the helper opens, a window shows a **4-digit pairing code** and your computer's address. Keep that window open while you read. Closing it stops your status.
+**Which computer do you have?**
 
-#### Mac
+- **Mac:** go to [2a](#2a-mac).
+- **Windows:** go to [2b](#2b-windows).
+- **Linux:** go to [2c](#2c-linux).
+
+#### 2a. Mac
 
 The helper isn't from the App Store, so macOS asks you to approve it once.
 
 1. Open the downloaded zip to get the `discoread` file. Safari usually unzips it for you. Move it wherever you'd like to keep it, such as your Applications folder.
 2. Double-click `discoread`. macOS says it can't verify the file. Click **Done**.
-3. Open **System Settings ▸ Privacy & Security** and scroll down to **Security**. Next to the message about `discoread`, click **Open Anyway**, enter your password, then click **Open Anyway** again. The button only appears for about an hour after step 2.
-4. A Terminal window opens with your pairing code.
-5. If macOS asks whether `discoread` may accept incoming network connections, click **Allow**. Without this, your e-reader can't reach it.
-
-On macOS 14 Sonoma or earlier, you can skip step 3: right-click `discoread`, choose **Open**, then click **Open**.
-
-To start the helper automatically, add `discoread` under **System Settings ▸ General ▸ Login Items ▸ Open at Login**.
+3. **Which version of macOS do you have?**
+   - **macOS 15 Sequoia or later:** open **System Settings ▸ Privacy & Security** and scroll down to **Security**. Next to the message about `discoread`, click **Open Anyway**, enter your password, then click **Open Anyway** again. The button only appears for about an hour after you tried to open it.
+   - **macOS 14 Sonoma or earlier:** right-click `discoread`, choose **Open**, then click **Open**.
+4. A Terminal window opens with a pairing code. If macOS asks whether `discoread` may accept incoming network connections, click **Allow**. Without this, your e-reader can't reach it.
+5. Go to [Finish step 2](#finish-step-2).
 
 If you prefer Terminal, this approves and starts it in one go:
 
@@ -83,43 +115,71 @@ If you prefer Terminal, this approves and starts it in one go:
 xattr -d com.apple.quarantine ~/Downloads/discoread && ~/Downloads/discoread
 ```
 
-#### Windows
+To start the helper automatically, add `discoread` under **System Settings ▸ General ▸ Login Items ▸ Open at Login**.
 
-Double-click the `.exe`. If SmartScreen warns you, choose **More info ▸ Run anyway**. When Windows asks about network access, allow **Private networks** so your e-reader can find the computer.
+#### 2b. Windows
 
-#### Linux
+1. Double-click the `.exe`. If SmartScreen warns you, choose **More info ▸ Run anyway**.
+2. When Windows asks about network access, allow **Private networks**, so your e-reader can find the computer.
+3. Go to [Finish step 2](#finish-step-2).
 
-Unzip the file and run `./discoread` in a terminal.
+#### 2c. Linux
 
-### 3. Pair them
+1. Unzip the file and run `./discoread` in a terminal.
+2. Go to [Finish step 2](#finish-step-2).
+
+#### Finish step 2
+
+**What does the helper window show?**
+
+- **A 4-digit pairing code and an address:** keep the window open while you read, because closing it stops your status. Go to [Step 3](#step-3-pair-them).
+- **"Port 7732 is already in use":** another copy of DiscoRead, or another program, is running. Close it, then open the helper again.
+
+### Step 3: Pair them
+
+Make sure the e-reader is on the same Wi‑Fi as the computer.
 
 1. On the e-reader, open a book, then go to **Tools ▸ Discord status ▸ Connect to computer…**
-2. Type the 4-digit code from the helper window.
 
-**If your computer isn't found automatically** (common on Kindle, whose firewall blocks the reply), type the address the helper window shows, such as `192.168.1.20`.
+**Does it ask for a code?**
 
-That's it. Your status updates as you read, clears when you close the book or the device sleeps, and clears itself after 10 minutes without reading.
+- **Yes:** type the 4-digit code from the helper window, then go to [Finish step 3](#finish-step-3).
+- **No, it asks for an address:** the computer wasn't found automatically. This is common on Kindle, whose firewall blocks the reply. Type the address the helper window shows, such as `192.168.1.20`, then type the code.
+- **"DiscoRead is not answering":** check that the helper window is still open and shows a code, and that the e-reader and computer are on the same Wi‑Fi. On a Mac, check that `discoread` is allowed under **System Settings ▸ Network ▸ Firewall ▸ Options**.
 
-## Optional: reading away from home with Tailscale
+#### Finish step 3
 
-By default, your status updates only while the e-reader is on the same Wi‑Fi as the computer. With [Tailscale](https://tailscale.com), it also updates when you read elsewhere. The computer still needs to be on, with Discord open.
+Open Discord on the computer. Your status shows the book within a few seconds, and updates as you read. It clears when you close the book or the device sleeps, and clears itself after 10 minutes without reading.
 
-You always **connect the first time at home**: pairing is refused over the internet. After that, the plugin tries your home address first and switches to the away-from-home address automatically when home isn't reachable.
+Go to [Step 4](#step-4-optional-reading-away-from-home).
 
-### Option A: Tailscale on the e-reader (Android and BOOX)
+### Step 4 (optional): Reading away from home
 
-Nothing is exposed to the internet.
+Your status updates while the e-reader is on the same Wi‑Fi as the computer. With [Tailscale](https://tailscale.com), it can also update when you read elsewhere. The computer still needs to be on, with Discord open.
+
+**Do you want your status to update away from home?**
+
+- **No:** you're done.
+- **Yes, and my e-reader runs Android or BOOX:** go to [4a](#4a-tailscale-on-the-e-reader). Nothing is exposed to the internet.
+- **Yes, and I have a Kobo, Kindle or PocketBook:** they have no official Tailscale app, so go to [4b](#4b-tailscale-funnel).
+
+You've already paired at home, which matters: for safety, pairing never works over the internet. After this step, the plugin tries your home address first, and switches to the away-from-home address by itself when home isn't reachable.
+
+#### 4a. Tailscale on the e-reader
 
 1. Install Tailscale on the computer and on the e-reader, signed in to the same account.
-2. In KOReader, go to **Tools ▸ Discord status ▸ Away-from-home address…** and enter the computer's Tailscale address with the port, such as `my-mac:7732` or `100.101.102.103:7732`. The Tailscale app lists the address.
+2. In the Tailscale app on the e-reader, find your computer's name or address, such as `my-mac` or `100.101.102.103`.
+3. In KOReader, go to **Tools ▸ Discord status ▸ Away-from-home address…** and enter it with the port, such as `my-mac:7732`.
 
-Kobo, Kindle and PocketBook have no official Tailscale app, so use option B for those.
+You're done.
 
-### Option B: Tailscale Funnel (any e-reader, including Kobo and Kindle)
+#### 4b. Tailscale Funnel
 
-Funnel gives the helper a public HTTPS address, so the e-reader needs no Tailscale at all.
+Funnel gives the helper a public HTTPS address, so the e-reader needs no Tailscale at all. Through Funnel, the helper only accepts status updates from e-readers you've already paired, refuses pairing, and doesn't reveal your computer's name.
 
-1. Install Tailscale on the computer. On a Mac, Funnel needs the open-source version of Tailscale (`brew install tailscale`), not the App Store app.
+1. **Is the computer a Mac?**
+   - **Yes:** Funnel needs the open-source version of Tailscale, not the App Store app. Install it with `brew install tailscale`, then sign in.
+   - **No:** install Tailscale from [tailscale.com](https://tailscale.com/download) and sign in.
 2. Run this on the computer:
 
    ```sh
@@ -127,11 +187,11 @@ Funnel gives the helper a public HTTPS address, so the e-reader needs no Tailsca
    ```
 
    The first time, Tailscale walks you through turning on HTTPS and Funnel for your account. It then shows your address, such as `https://my-mac.tail1234.ts.net`.
-3. Give that address to your e-readers, either way:
-   - **Before pairing:** start the helper once with `-remote https://my-mac.tail1234.ts.net`. It remembers the address and hands it to every e-reader you connect afterwards.
-   - **After pairing:** enter it under **Tools ▸ Discord status ▸ Away-from-home address…**
+3. In KOReader, go to **Tools ▸ Discord status ▸ Away-from-home address…** and enter that address.
 
-Through Funnel, the helper only accepts status updates from e-readers you have already paired. It refuses pairing and doesn't reveal the computer's name. To turn Funnel off:
+You're done. If you pair more e-readers later, start the helper once with `-remote https://my-mac.tail1234.ts.net`. It remembers the address and hands it to every e-reader you pair afterwards, so you can skip step 3.
+
+To turn Funnel off:
 
 ```sh
 tailscale funnel --https=443 off
@@ -143,7 +203,7 @@ Everything is under **Tools ▸ Discord status**:
 
 - **Show reading on Discord:** pause or resume your status.
 - **Hide book title and author:** shows only "Reading a book" and your progress.
-- **Away-from-home address:** the optional Tailscale address, described above.
+- **Away-from-home address:** the optional Tailscale address from [Step 4](#step-4-optional-reading-away-from-home).
 - **Disconnect:** unpairs this e-reader.
 
 To unpair every e-reader from the computer, run the helper once with `-forget-devices`.
