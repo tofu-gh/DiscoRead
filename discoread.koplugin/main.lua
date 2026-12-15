@@ -15,11 +15,13 @@ local logger = require("logger")
 local _ = require("gettext")
 local T = require("ffi/util").template
 
-local VERSION = "0.1.4"
+local VERSION = "0.1.5"
 local REPO = "tofu-gh/DiscoRead"
 local UPDATE_CHECK_INTERVAL = 24 * 60 * 60
 
 local SETTINGS_KEY = "discoread"
+-- KOReader's own list of trusted certificate authorities.
+local CA_FILE = "data/ca-bundle.crt"
 local DEFAULT_PORT = 7732
 local DISCOVERY_PORT = 7733
 local DISCOVERY_SECONDS = 2
@@ -353,6 +355,8 @@ function DiscoRead:pair(computer, code)
         else
             self:askRemote(self.touchmenu, connected)
         end
+    elseif status == 403 and body and body.error == "pairing_closed" then
+        notify(_("Pairing isn't open on the computer right now. Open the DiscoRead window, or run DiscoRead with -code, then try again within 10 minutes."), 8)
     elseif status == 403 and body and body.error == "home_network_only" then
         notify(_("For safety, connect for the first time on the same Wi‑Fi as the computer, or over Tailscale. The away-from-home address only works after that."), 8)
     elseif status == 403 then
@@ -381,6 +385,14 @@ function DiscoRead:post(path, payload)
     local status
     for _i, server in ipairs(self:addresses()) do
         local ok, code, body = self:request(server, self.settings.token, "POST", path, payload)
+        if code == 401 and type(body) == "table" and type(body.time) == "number" then
+            -- Maybe only this device's clock is wrong: correct it and retry once.
+            local offset = body.time - os.time()
+            if math.abs(offset - (self.clock_offset or 0)) > 30 then
+                self.clock_offset = offset
+                ok, code, body = self:request(server, self.settings.token, "POST", path, payload)
+            end
+        end
         if type(code) == "number" then
             if ok and self.settings.active ~= server then
                 self.settings.active = server
@@ -464,9 +476,39 @@ function DiscoRead:isOnline()
     return true
 end
 
+-- Certificate checking for HTTPS, or nil when KOReader has no certificate
+-- list to check against. Callers then refuse to use HTTPS at all.
+function DiscoRead:tlsParams()
+    local cafile = self.cafile or CA_FILE
+    local f = io.open(cafile, "r")
+    if not f then return nil end
+    f:close()
+    return { verify = "peer", cafile = cafile }
+end
+
+-- Proof that this device is paired, without sending its key: an HMAC of the
+-- request, keyed with sha256(token). Falls back to sending the token on
+-- KOReader builds without ffi/sha2.
+local function authorization(token, method, path, body, now)
+    local ok, sha2 = pcall(require, "ffi/sha2")
+    if not ok or type(sha2) ~= "table" or not sha2.hmac or not sha2.sha256 then
+        return "Bearer " .. token
+    end
+    local ts = tostring(now)
+    local key = sha2.sha256(token)
+    local sig = sha2.hmac(sha2.sha256, key, ts .. "\n" .. method .. "\n" .. path .. "\n" .. (body or ""))
+    return "DiscoRead-HMAC ts=" .. ts .. ",sig=" .. sig
+end
+
 -- Returns ok, status code, decoded JSON body.
 function DiscoRead:request(server, token, method, path, payload)
-    local http = server:find("^https://") and require("ssl.https") or require("socket.http")
+    local https = server:find("^https://") ~= nil
+    local tls = https and self:tlsParams()
+    if https and not tls then
+        logger.warn("DiscoRead: no certificate list, so HTTPS is not used:", server)
+        return false, "no certificate list"
+    end
+    local http = https and require("ssl.https") or require("socket.http")
     local ltn12 = require("ltn12")
     local socketutil = require("socketutil")
     local JSON = require("json")
@@ -477,17 +519,24 @@ function DiscoRead:request(server, token, method, path, payload)
         headers["Content-Type"] = "application/json"
         headers["Content-Length"] = tostring(#body)
     end
-    if token then headers["Authorization"] = "Bearer " .. token end
+    if token then
+        -- E-reader clocks are often off: use the offset learned from the helper.
+        headers["Authorization"] = authorization(token, method, path, body, os.time() + (self.clock_offset or 0))
+    end
 
     local chunks = {}
-    socketutil:set_timeout(2, 3)
-    local ok, _r, code = pcall(http.request, {
+    local req = {
         url = server .. path,
         method = method,
         headers = headers,
         source = body and ltn12.source.string(body) or nil,
         sink = ltn12.sink.table(chunks),
-    })
+    }
+    if tls then
+        req.verify, req.cafile = tls.verify, tls.cafile
+    end
+    socketutil:set_timeout(2, 3)
+    local ok, _r, code = pcall(http.request, req)
     socketutil:reset_timeout()
 
     if not ok or type(code) ~= "number" then
@@ -556,7 +605,6 @@ function DiscoRead:bookPayload()
         isbn = findISBN(props.identifiers),
         percent = self:currentPercent(),
         hide_title = self.settings.hide_title or false,
-        device = Device.model,
     }
 end
 
@@ -628,6 +676,9 @@ DiscoRead.isNewer = isNewer -- for tests
 
 -- GET over HTTPS, following redirects. Returns the body, or nil and a reason.
 function DiscoRead:fetch(url)
+    local tls = self:tlsParams()
+    if not tls then return nil, "this KOReader can't check secure connections" end
+    if not url:find("^https://") then return nil, "not a secure address" end
     local https = require("ssl.https")
     local ltn12 = require("ltn12")
     local socketutil = require("socketutil")
@@ -638,6 +689,8 @@ function DiscoRead:fetch(url)
             url = url,
             method = "GET",
             redirect = false,
+            verify = tls.verify,
+            cafile = tls.cafile,
             headers = { ["User-Agent"] = "DiscoRead-KOReader/" .. VERSION },
             sink = ltn12.sink.table(chunks),
         })
@@ -645,6 +698,7 @@ function DiscoRead:fetch(url)
         if not ok or type(code) ~= "number" then return nil, tostring(code or _r) end
         local location = headers and (headers.location or headers.Location)
         if code >= 300 and code < 400 and location then
+            if not location:find("^https://") then return nil, "redirected off HTTPS" end
             url = location
         elseif code == 200 then
             return table.concat(chunks)
@@ -713,6 +767,9 @@ end
 -- Replaces this plugin's files with the ones from release tag. Every file is
 -- downloaded and checked before any is replaced.
 function DiscoRead:installUpdate(tag)
+    if type(tag) ~= "string" or not tag:match("^v%d+%.%d+%.%d+$") then
+        return notify(_("The update's version number looked wrong, so nothing was changed."), 5)
+    end
     local dir = self.path
     if not dir then
         return notify(_("Couldn't find the plugin's folder, so it wasn't updated."), 5)
@@ -724,7 +781,9 @@ function DiscoRead:installUpdate(tag)
     local files = {}
     for _i, entry in ipairs(listing) do
         if type(entry) == "table" and entry.type == "file" and type(entry.name) == "string"
-                and entry.name:match("^[%w_%-%.]+$") and type(entry.download_url) == "string" then
+                and entry.name:match("^[%w_%-%.]+$") and not entry.name:match("^%.")
+                and type(entry.download_url) == "string"
+                and entry.download_url:find("^https://raw%.githubusercontent%.com/") then
             local body, fetch_err = self:fetch(entry.download_url)
             if not body then
                 return notify(T(_("Update failed: %1"), tostring(fetch_err)), 5)

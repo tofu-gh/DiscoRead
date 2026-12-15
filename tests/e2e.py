@@ -34,6 +34,7 @@ def wait_for(n):
 
 # Python implementations of the KOReader/LuaSocket pieces the plugin uses.
 def http_request(url, method, headers, body):
+    if headers and headers["Authorization"]: auth_headers.append(headers["Authorization"])
     req = urllib.request.Request(url, data=body.encode() if body else None, method=method, headers=dict(headers.items()) if headers else {})
     try:
         with urllib.request.urlopen(req, timeout=3) as r: return r.status, r.read().decode()
@@ -62,6 +63,12 @@ def to_py(x):
             return [to_py(x[i]) for i in range(1, len(keys) + 1)]
         return {str(k): to_py(v) for k, v in x.items()}  # empty table -> {} like KOReader
     return x
+import hashlib, hmac as hmac_mod
+auth_headers = []
+g.py_sha256 = lambda s: hashlib.sha256(s.encode()).hexdigest()
+g.py_hmac = lambda key, msg: hmac_mod.new(key.encode(), msg.encode(), hashlib.sha256).hexdigest()
+ca_file = os.path.join(tmp, "ca-bundle.crt"); open(ca_file, "w").write("test")
+g.ca_file = ca_file
 g.py_json_decode = lambda s: lua.table_from(json.loads(s), recursive=True)
 g.py_json_encode = lambda t: json.dumps(to_py(t))
 g.PAIR_CODE = code
@@ -113,6 +120,14 @@ assert lua.eval("https_calls") == calls + 1, "the working away address should be
 run("close")
 assert wait_for(6) is None
 
+# Status updates were signed: the pairing key itself never crossed the network.
+assert auth_headers and all(h.startswith("DiscoRead-HMAC ts=") for h in auth_headers), auth_headers[:3]
+
+# Pairing closed after the first device paired; -code reopens it.
+run("connect_ip")
+assert "isn't open" in lua.eval("notes[#notes]"), lua.eval("notes[#notes]")
+assert subprocess.run([binary, "-code", "-port", "17732"], env=env, capture_output=True).returncode == 0
+
 # Connecting by typing the IP, and giving an away-from-home address on the way.
 code = None
 for _ in range(50):
@@ -158,4 +173,4 @@ run("connect")
 assert "connect for the first time on the same Wi‑Fi" in lua.eval("notes[#notes]"), lua.eval("notes[#notes]")
 
 helper.terminate(); discord.terminate()
-print("end-to-end passed: discovery, pairing, status, page turns, hidden title, typed IP with away address, skipped away question, Funnel pairing refused, plugin update (broken rejected, good installed), away-from-home fallback over HTTPS, clear, unpair, wrong code")
+print("end-to-end passed: discovery, pairing, status, page turns, hidden title, typed IP with away address, skipped away question, Funnel pairing refused, signed requests, pairing closes after use and -code reopens it, plugin update (broken rejected, good installed), away-from-home fallback over HTTPS, clear, unpair, wrong code")

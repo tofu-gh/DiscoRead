@@ -42,6 +42,33 @@ func saveCode(code string) {
 	_ = os.WriteFile(codePath(), []byte(code+"\n"), 0o600)
 }
 
+// pairingRequestPath holds a time until which pairing is open. -code and
+// -install write it; the running helper reads it. Only this user can.
+func pairingRequestPath() string {
+	return filepath.Join(dataDir(), "pairing-open-until")
+}
+
+func requestPairing(d time.Duration) {
+	_ = os.MkdirAll(dataDir(), 0o700)
+	_ = os.WriteFile(pairingRequestPath(), []byte(fmt.Sprint(time.Now().Add(d).Unix())), 0o600)
+}
+
+func readPairingRequest() time.Time {
+	data, err := os.ReadFile(pairingRequestPath())
+	if err != nil {
+		return time.Time{}
+	}
+	var unix int64
+	if _, err := fmt.Sscan(string(data), &unix); err != nil {
+		return time.Time{}
+	}
+	return time.Unix(unix, 0)
+}
+
+func clearPairingRequest() {
+	_ = os.Remove(pairingRequestPath())
+}
+
 func readCode() string {
 	data, err := os.ReadFile(codePath())
 	if err != nil {
@@ -238,6 +265,7 @@ func Install(port int, out io.Writer) error {
 		return fmt.Errorf("couldn't copy DiscoRead to %s: %w", dst, err)
 	}
 	_ = os.Remove(codePath()) // so a fresh code is read below
+	requestPairing(PairingWindow)
 	if err := installService(dst, serviceArgs(port)); err != nil {
 		return err
 	}
@@ -250,7 +278,7 @@ func Install(port int, out io.Writer) error {
 	fmt.Fprintln(out, "DiscoRead now runs in the background, and starts by itself when you log in.")
 	fmt.Fprintln(out, "You can close this window.")
 	if code := readCode(); code != "" {
-		fmt.Fprintf(out, "\n  Pairing code: %s\n", code)
+		fmt.Fprintf(out, "\n  Pairing code: %s (open for 10 minutes)\n", code)
 	}
 	if addrs := LANAddresses(); len(addrs) > 0 {
 		fmt.Fprintf(out, "  Address, if your e-reader asks: %s\n", addrs[0])
@@ -274,6 +302,7 @@ func Uninstall(out io.Writer) error {
 	}
 	_ = os.Remove(dst + ".old")
 	_ = os.Remove(codePath())
+	clearPairingRequest()
 	fmt.Fprintln(out, "DiscoRead no longer runs in the background. Your pairings are kept.")
 	return nil
 }
@@ -287,7 +316,9 @@ func ShowCode(port int, out io.Writer) error {
 	if code == "" {
 		return errors.New("DiscoRead is running, but its pairing code wasn't found. Restart it and try again")
 	}
+	requestPairing(PairingWindow)
 	fmt.Fprintf(out, "Pairing code: %s\n", code)
+	fmt.Fprintln(out, "Pairing is open for the next 10 minutes.")
 	if addrs := LANAddresses(); len(addrs) > 0 {
 		fmt.Fprintf(out, "Address, if your e-reader asks: %s\n", addrs[0])
 	}

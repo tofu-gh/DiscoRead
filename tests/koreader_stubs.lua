@@ -25,6 +25,8 @@ local https = { request = function(req)
   https_calls = https_calls + 1
   req.url = req.url:gsub("^https://example%.ts%.net", "http://127.0.0.1:17732")
   req.url = req.url:gsub("^https://api%.github%.com", "http://127.0.0.1:17740")
+  req.url = req.url:gsub("^https://raw%.githubusercontent%.com", "http://127.0.0.1:17740")
+  assert(req.verify == "peer" and req.cafile, "HTTPS must check certificates")
   return http.request(req)
 end }
 
@@ -89,6 +91,7 @@ local stubs = {
   ["ffi/util"] = { template = function(s, ...) local a = { ... }; return (s:gsub("%%(%d)", function(i) return tostring(a[tonumber(i)]) end)) end },
   ["ui/network/manager"] = { isOnline = function() return true end, runWhenOnline = function(_, f) f() end },
   socketutil = { set_timeout = function() end, reset_timeout = function() end },
+  ["ffi/sha2"] = { sha256 = function(s) return py_sha256(s) end, hmac = function(_, key, msg) return py_hmac(key, msg) end },
   json = JSON, ltn12 = ltn12, ["socket.http"] = http, ["ssl.https"] = https, socket = socket,
 }
 local real_require = require
@@ -102,7 +105,7 @@ local Plugin = dofile(plugin_path)
 local menu_items = {}
 local pct = 0.0311
 local ui = { menu = { registerToMainMenu = function(_, p) p:addToMainMenu(menu_items) end } }
-local plugin = setmetatable({ ui = ui }, { __index = Plugin })
+local plugin = setmetatable({ ui = ui, cafile = ca_file }, { __index = Plugin })
 plugin:init()
 
 local function menu(text)

@@ -22,9 +22,9 @@ class H(BaseHTTPRequestHandler):
         if u.path == "/repos/tofu-gh/DiscoRead/releases":
             self.send(json.dumps([{"tag_name": "v9.9.9", "draft": True}, {"tag_name": "v0.1.2", "prerelease": True}, {"tag_name": "v0.2.0", "prerelease": True}]))
         elif u.path == "/repos/tofu-gh/DiscoRead/contents/discoread.koplugin" and parse_qs(u.query).get("ref") == ["v0.2.0"]:
-            self.send(json.dumps([{"type": "file", "name": n, "download_url": f"{base}/raw/{n}"} for n in plugin_files()]))
-        elif u.path.startswith("/raw/"):
-            self.send(plugin_files()[u.path[5:]], "text/plain")
+            self.send(json.dumps([{"type": "file", "name": n, "download_url": f"https://raw.githubusercontent.com/tofu-gh/DiscoRead/v0.2.0/discoread.koplugin/{n}"} for n in plugin_files()]))
+        elif u.path.startswith("/tofu-gh/DiscoRead/v0.2.0/discoread.koplugin/"):
+            self.send(plugin_files()[u.path.rsplit("/", 1)[1]], "text/plain")
         else:
             self.send_response(404); self.end_headers()
 

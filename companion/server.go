@@ -1,12 +1,15 @@
 package main
 
 import (
+	"bytes"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"math/big"
 	"net"
@@ -15,21 +18,25 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 )
 
 const (
-	Version         = "0.1.4"
+	Version         = "0.1.5"
 	IdleTimeout     = 10 * time.Minute
 	maxPairFailures = 5
+	PairingWindow   = 10 * time.Minute
+	signatureWindow = 5 * time.Minute
 )
 
 // ── Saved pairings ──────────────────────────────────────────────────────────
 
 type Config struct {
 	ClientID string            `json:"client_id,omitempty"`
+	NoCovers bool              `json:"no_covers,omitempty"`    // don't look up covers online
 	Remote   string            `json:"remote,omitempty"`       // address for when the e-reader is away from home
 	Asked    bool              `json:"asked_remote,omitempty"` // the first-run question was answered
 	Devices  map[string]string `json:"devices"`                // sha256(token) -> device name
@@ -96,6 +103,7 @@ type Server struct {
 	cfg          *Config
 	code         string
 	failures     int
+	pairingUntil time.Time // pairing is refused outside this window
 	currentBook  string
 	sessionStart int64
 	lastUpdate   time.Time
@@ -120,6 +128,33 @@ func (s *Server) newCodeLocked() {
 	if s.OnCode != nil {
 		s.OnCode(s.code)
 	}
+}
+
+// OpenPairing accepts pairing for PairingWindow. It's opened by a person:
+// starting the helper in a window, -install, or -code.
+func (s *Server) OpenPairing() {
+	s.mu.Lock()
+	s.pairingUntil = time.Now().Add(PairingWindow)
+	s.mu.Unlock()
+}
+
+// PairingOpen reports whether pairing is open, here or through -code.
+func (s *Server) PairingOpen() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.pairingOpenLocked()
+}
+
+func (s *Server) pairingOpenLocked() bool {
+	if until := readPairingRequest(); until.After(s.pairingUntil) {
+		s.pairingUntil = until
+	}
+	return time.Now().Before(s.pairingUntil)
+}
+
+func (s *Server) closePairingLocked() {
+	s.pairingUntil = time.Time{}
+	clearPairingRequest()
 }
 
 func (s *Server) Code() string {
@@ -153,8 +188,9 @@ func hostname() string {
 
 func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 	reply := map[string]any{"app": "discoread", "version": Version}
-	if s.pairingAllowedFrom(r.RemoteAddr) {
-		reply["name"] = hostname() // not shown to the public internet through Funnel
+	// The computer's name is shown only while pairing, and never through Funnel.
+	if s.pairingAllowedFrom(r.RemoteAddr) && s.PairingOpen() {
+		reply["name"] = hostname()
 	}
 	writeJSON(w, 200, reply)
 }
@@ -191,10 +227,16 @@ func (s *Server) pair(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if !s.pairingOpenLocked() {
+		writeJSON(w, 403, map[string]string{"error": "pairing_closed"})
+		return
+	}
 	if subtle.ConstantTimeCompare([]byte(strings.TrimSpace(body.Code)), []byte(s.code)) != 1 {
 		s.failures++
 		if s.failures >= maxPairFailures {
-			log.Printf("Too many wrong pairing codes; made a new one.")
+			// Stop guessing: pairing stays closed until a person reopens it.
+			log.Printf("Too many wrong pairing codes. Pairing is closed; run DiscoRead with -code to reopen it.")
+			s.closePairingLocked()
 			s.newCodeLocked()
 		}
 		writeJSON(w, 403, map[string]string{"error": "wrong code"})
@@ -211,23 +253,78 @@ func (s *Server) pair(w http.ResponseWriter, r *http.Request) {
 	if err := s.cfg.save(s.ConfigPath); err != nil {
 		log.Printf("Could not save the pairing: %v", err)
 	}
-	log.Printf("Paired with %s.", device)
+	log.Printf("Paired with %s. Pairing is closed again.", device)
+	s.closePairingLocked()
 	s.newCodeLocked()
 	writeJSON(w, 200, map[string]string{"token": token, "name": hostname(), "remote": s.cfg.Remote})
 }
 
 func (s *Server) authorized(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-		s.mu.Lock()
-		_, ok := s.cfg.Devices[hashToken(token)]
-		s.mu.Unlock()
-		if token == "" || !ok {
-			writeJSON(w, 401, map[string]string{"error": "not paired"})
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			writeJSON(w, 400, map[string]string{"error": "bad request"})
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		if !s.verify(r, body) {
+			// The time lets an e-reader with a wrong clock correct its signature.
+			writeJSON(w, 401, map[string]any{"error": "not paired", "time": time.Now().Unix()})
 			return
 		}
 		next(w, r)
 	}
+}
+
+// verify accepts either form of proof from a paired e-reader:
+//
+//   - Authorization: DiscoRead-HMAC ts=<unix seconds>,sig=<hex>, where sig is
+//     HMAC-SHA256 keyed with sha256(token), over ts, method, path and body.
+//     The token never crosses the network, so someone on the same Wi‑Fi
+//     can't copy it.
+//   - Authorization: Bearer <token>, for KOReader builds without ffi/sha2.
+func (s *Server) verify(r *http.Request, body []byte) bool {
+	header := r.Header.Get("Authorization")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if token, ok := strings.CutPrefix(header, "Bearer "); ok {
+		_, known := s.cfg.Devices[hashToken(token)]
+		return token != "" && known
+	}
+	params, ok := strings.CutPrefix(header, "DiscoRead-HMAC ")
+	if !ok {
+		return false
+	}
+	var ts, sig string
+	for _, part := range strings.Split(params, ",") {
+		k, v, _ := strings.Cut(strings.TrimSpace(part), "=")
+		switch k {
+		case "ts":
+			ts = v
+		case "sig":
+			sig = v
+		}
+	}
+	when, err := strconv.ParseInt(ts, 10, 64)
+	if err != nil || sig == "" {
+		return false
+	}
+	if d := time.Since(time.Unix(when, 0)); d > signatureWindow || d < -signatureWindow {
+		return false
+	}
+	given, err := hex.DecodeString(sig)
+	if err != nil {
+		return false
+	}
+	message := ts + "\n" + r.Method + "\n" + r.URL.Path + "\n" + string(body)
+	for key := range s.cfg.Devices {
+		mac := hmac.New(sha256.New, []byte(key))
+		mac.Write([]byte(message))
+		if hmac.Equal(mac.Sum(nil), given) {
+			return true
+		}
+	}
+	return false
 }
 
 var controlChars = regexp.MustCompile(`[\x00-\x1f\x7f]+`)
@@ -319,12 +416,18 @@ func (s *Server) show(req *PresenceRequest) {
 	start := s.sessionStart
 	s.mu.Unlock()
 
-	activity := BuildActivity(req, start, s.Covers)
+	covers := s.Covers
+	s.mu.Lock()
+	if s.cfg.NoCovers {
+		covers = nil
+	}
+	s.mu.Unlock()
+	activity := BuildActivity(req, start, covers)
 	if err := s.Discord.SetActivity(activity); err != nil {
 		log.Printf("Discord status not updated: %v", err)
 		return
 	}
-	log.Printf("Discord: %s | %s", activity.Details, activity.State)
+	log.Printf("Discord status updated.") // titles stay out of the log
 }
 
 func BuildActivity(req *PresenceRequest, start int64, covers *CoverFinder) *Activity {
@@ -380,7 +483,7 @@ const DiscoveryPort = 7733
 
 // ServeDiscovery answers "DISCOREAD?" broadcasts so e-readers find this
 // computer without anyone typing an address.
-func ServeDiscovery(port int) {
+func (s *Server) ServeDiscovery(port int) {
 	conn, err := net.ListenUDP("udp4", &net.UDPAddr{Port: DiscoveryPort})
 	if err != nil {
 		log.Printf("Automatic discovery is off (%v). Enter the address by hand instead.", err)
@@ -393,7 +496,9 @@ func ServeDiscovery(port int) {
 		if err != nil {
 			continue
 		}
-		if strings.TrimSpace(string(buf[:n])) == "DISCOREAD?" {
+		// Answer only while pairing, so the computer stays quiet on shared
+		// networks the rest of the time.
+		if strings.TrimSpace(string(buf[:n])) == "DISCOREAD?" && s.PairingOpen() {
 			_, _ = conn.WriteToUDP(reply, addr)
 		}
 	}

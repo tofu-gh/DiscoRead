@@ -29,6 +29,7 @@ func main() {
 	setup := flag.Bool("setup", false, "ask for the away-from-home address again")
 	update := flag.Bool("update", false, "install the newest DiscoRead, if there is one")
 	noUpdateCheck := flag.Bool("no-update-check", false, "don't check GitHub for a newer DiscoRead at startup")
+	covers := flag.String("covers", "", `"off" stops looking up covers online; "on" turns it back on`)
 	install := flag.Bool("install", false, "run DiscoRead in the background, starting at login")
 	uninstall := flag.Bool("uninstall", false, "stop running DiscoRead in the background")
 	showCode := flag.Bool("code", false, "show the pairing code of the DiscoRead running in the background")
@@ -100,6 +101,12 @@ func main() {
 		os.Exit(1)
 	}
 	changed := id != cfg.ClientID
+	switch strings.ToLower(*covers) {
+	case "off":
+		cfg.NoCovers, changed = true, true
+	case "on":
+		cfg.NoCovers, changed = false, true
+	}
 	cfg.ClientID = id
 	if *remote != "" {
 		cfg.Remote = NormalizeRemote(*remote, *port)
@@ -152,6 +159,7 @@ func main() {
 		fmt.Println("  ┌──────────────────────────────────────────────┐")
 		fmt.Printf("  │  Pairing code: %-30s│\n", code)
 		fmt.Println("  └──────────────────────────────────────────────┘")
+		fmt.Println("  Pairing is open for 10 minutes. To reopen it later, run DiscoRead with -code.")
 		fmt.Println("  On your e-reader: Tools ▸ Discord status ▸ Connect to computer")
 		if len(addresses) > 0 {
 			address := addresses[0]
@@ -169,11 +177,14 @@ func main() {
 	discord := NewDiscord(id)
 	server := NewServer(discord, NewCoverFinder(), cfgPath, cfg, printCode)
 	server.AllowLocalPairing = *localPairing
+	if !*background {
+		server.OpenPairing() // a person just opened this window
+	}
 	if len(cfg.Devices) > 0 {
 		fmt.Printf("Paired e-readers: %d\n", len(cfg.Devices))
 	}
 
-	go ServeDiscovery(*port)
+	go server.ServeDiscovery(*port)
 	go func() {
 		// Say early if Discord is missing, rather than at the first page turn.
 		if conn, err := discord.dial(); err != nil {

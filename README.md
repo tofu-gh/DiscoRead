@@ -135,7 +135,7 @@ The first time the helper starts, it asks for an optional **away-from-home addre
 
 **What does the helper window show?**
 
-- **A 4-digit pairing code and an address:** keep the window open for now, because closing it stops your status. [Step 5](#step-5-optional-running-in-the-background) can run it without a window later. Go to [Step 3](#step-3-pair-them).
+- **A 4-digit pairing code and an address:** pairing is open for 10 minutes. Keep the window open for now, because closing it stops your status. [Step 5](#step-5-optional-running-in-the-background) can run it without a window later. Go to [Step 3](#step-3-pair-them).
 - **"Port 7732 is already in use":** another copy of DiscoRead, or another program, is running. Close it, then open the helper again.
 
 ### Step 3: Pair them
@@ -149,6 +149,8 @@ Make sure the e-reader is on the same Wi‑Fi as the computer.
    - **The e-reader and computer both run Tailscale:** choose **Type its Tailscale address** and enter the computer's Tailscale name or address, such as `my-mac` or `100.101.102.103`. This works from anywhere, so you can skip Step 4.
 3. Type the 4-digit code from the helper window.
 4. KOReader asks for an optional **away-from-home address**. Press **Skip**, or enter one now (see [Step 4](#step-4-optional-reading-away-from-home)). If you gave the helper one in Step 2, or connected by Tailscale address, KOReader doesn't ask.
+
+**"Pairing isn't open"?** For safety, pairing is only open for 10 minutes after you open the helper, and closes once an e-reader pairs. Run the helper with `-code` to reopen it, or close and reopen the helper window.
 
 **"DiscoRead is not answering"?** Check that the helper window is still open and shows a code, and that the e-reader and computer are on the same Wi‑Fi. On a Mac, check that `discoread` is allowed under **System Settings ▸ Network ▸ Firewall ▸ Options**.
 
@@ -227,7 +229,7 @@ You're done. From now on, DiscoRead starts when you log in. It also restarts if 
 
 **Later on:**
 
-- **To pair another e-reader:** run the installed helper with `-code` to see the pairing code. The install message shows the exact command to copy.
+- **To pair another e-reader:** run the installed helper with `-code`. It shows the pairing code and opens pairing for 10 minutes. The install message shows the exact command to copy.
 - **To stop running in the background:** run the installed helper with `-uninstall`. Your pairings are kept.
 
 | System | Installed helper | Started by | Log |
@@ -257,16 +259,40 @@ Both parts update themselves from this repository's releases, betas included.
 
 Update both parts when you can. Your pairing and settings are kept.
 
-## Privacy and battery
+## Privacy and security
 
-- The plugin sends the title, authors, ISBN and progress only to the helper on your own network. Apart from checking GitHub for updates, it contacts no other server.
-- The helper looks up covers on Open Library and Apple Books. Covers are shown through the wsrv.nl image proxy, which pads them to Discord's square frame.
-- The plugin and helper each check GitHub for updates: the plugin at most once a day, the helper when it starts and, in the background, once a day. They send nothing about you or your reading.
-- The plugin never turns on Wi‑Fi by itself. It sends at most one update every 30 seconds while you turn pages, and backs off for 5 minutes if the computer isn't reachable.
-- Pairing tokens are stored as hashes in the helper's settings file:
+**What others can see**
+
+- Your Discord status is visible to everyone who can see your Discord profile. To show only your progress, turn on **Hide book title and author** in KOReader.
+- On your home Wi‑Fi, the plugin and helper talk over plain HTTP. Someone else on the same network could see which book you're reading, but couldn't take over your pairing. Over Tailscale, everything is encrypted.
+
+**Pairing**
+
+- Pairing only works on your home network or over Tailscale, never over the internet.
+- Pairing is only open for 10 minutes: after you open the helper in a window, after `-install`, or after `-code`. It closes as soon as an e-reader pairs, and after 5 wrong codes.
+- While pairing is closed, the helper doesn't answer searches on the network, and doesn't reveal your computer's name. On shared Wi‑Fi, it stays out of sight.
+- Each e-reader gets its own random key. The e-reader signs every request with it, so the key itself never crosses the network. KOReader builds too old to sign send the key instead.
+- The helper's settings file holds only a hash of each key, and only your user account can read it.
   - Windows: `%AppData%\DiscoRead\config.json`
   - macOS: `~/Library/Application Support/DiscoRead/config.json`
   - Linux: `~/.config/DiscoRead/config.json`
+
+**What leaves your devices**
+
+- The plugin sends the book's title, authors, ISBN and your progress only to your helper.
+- To find a cover, the helper sends the title, author and ISBN to Open Library and Apple Books. Discord then loads the cover through the wsrv.nl image proxy, which pads it to Discord's square frame. Run the helper with `-covers off` to stop cover lookups, or hide the title, which stops them too.
+- Both parts check GitHub for updates. They send nothing about you or your reading.
+- The helper's log never contains book titles.
+
+**Updates**
+
+- The plugin downloads updates only from this repository on GitHub, over HTTPS, checking certificates against KOReader's built-in list. If a KOReader build has no such list, the plugin doesn't update itself. Each new file is checked before any old one is replaced.
+- The helper downloads updates only from GitHub, over HTTPS, and installs a download only if it matches the release's checksums.
+
+**Battery**
+
+- The plugin never turns on Wi‑Fi by itself.
+- It sends at most one update every 30 seconds while you turn pages, and stays quiet for 5 minutes if the computer can't be reached.
 
 ## For maintainers: building a release
 
@@ -301,7 +327,8 @@ Helper options:
 |---|---|
 | `-install` | Runs DiscoRead in the background, starting at login. See [Step 5](#step-5-optional-running-in-the-background). |
 | `-uninstall` | Stops running in the background. Pairings are kept. |
-| `-code` | Shows the pairing code of the DiscoRead running in the background. |
+| `-code` | Shows the pairing code, and opens pairing for 10 minutes. |
+| `-covers off` | Stops looking up covers online. `-covers on` turns it back on. |
 | `-setup` | Asks for the away-from-home address again. |
 | `-update` | Installs the newest version, if there is one. |
 | `-no-update-check` | Doesn't check for a newer version at startup. |

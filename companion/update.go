@@ -47,11 +47,20 @@ func NewUpdater() *Updater {
 		exe = resolved
 	}
 	return &Updater{
-		Client: &http.Client{Timeout: 60 * time.Second},
-		API:    "https://api.github.com",
-		Exe:    exe,
-		OS:     runtime.GOOS,
-		Arch:   runtime.GOARCH,
+		Client: &http.Client{
+			Timeout: 60 * time.Second,
+			// Never follow an update download off HTTPS.
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				if req.URL.Scheme != "https" {
+					return errors.New("refusing a non-HTTPS redirect")
+				}
+				return nil
+			},
+		},
+		API:  "https://api.github.com",
+		Exe:  exe,
+		OS:   runtime.GOOS,
+		Arch: runtime.GOARCH,
 	}
 }
 
@@ -152,6 +161,12 @@ func (u *Updater) Install(r *Release) error {
 	}
 	if assetURL == "" || sumsURL == "" {
 		return fmt.Errorf("release %s has no %s or checksums", r.Tag, want)
+	}
+	// Real releases download from github.com over HTTPS. (Tests use a local
+	// server, which has no https:// API address.)
+	if strings.HasPrefix(u.API, "https://") &&
+		(!strings.HasPrefix(assetURL, "https://github.com/") || !strings.HasPrefix(sumsURL, "https://github.com/")) {
+		return errors.New("the release points outside GitHub, so it was not installed")
 	}
 	sums, err := u.get(sumsURL, "")
 	if err != nil {

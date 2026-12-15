@@ -2,7 +2,11 @@ package main
 
 import (
 	"bytes"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -96,6 +100,7 @@ func covers(t *testing.T) *CoverFinder {
 }
 
 func setup(t *testing.T) (*fakeDiscord, *Server, *httptest.Server, *string) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir()) // keep -code's file away from the real one
 	fake := &fakeDiscord{}
 	d := NewDiscord("123")
 	d.dial = fake.dial
@@ -105,6 +110,7 @@ func setup(t *testing.T) (*fakeDiscord, *Server, *httptest.Server, *string) {
 	cfg.Remote = "https://reader-mac.tail1234.ts.net"
 	s := NewServer(d, covers(t), cfgPath, cfg, func(c string) { *code = c })
 	s.AllowLocalPairing = true // httptest connects from localhost
+	s.OpenPairing()
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
 	return fake, s, ts, code
@@ -198,6 +204,7 @@ func TestHiddenTitleAndSearchCover(t *testing.T) {
 }
 
 func TestPairingSurvivesRestartAndBruteForceRotatesCode(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	fake := &fakeDiscord{}
 	d := NewDiscord("123")
 	d.dial = fake.dial
@@ -205,12 +212,14 @@ func TestPairingSurvivesRestartAndBruteForceRotatesCode(t *testing.T) {
 	var code string
 	s1 := NewServer(d, nil, cfgPath, loadConfig(cfgPath), func(c string) { code = c })
 	s1.AllowLocalPairing = true
+	s1.OpenPairing()
 	ts1 := httptest.NewServer(s1.Handler())
 	token := pair(t, ts1, code)
 	ts1.Close()
 
 	s2 := NewServer(d, nil, cfgPath, loadConfig(cfgPath), func(c string) { code = c })
 	s2.AllowLocalPairing = true
+	s2.OpenPairing()
 	ts2 := httptest.NewServer(s2.Handler())
 	defer ts2.Close()
 	if s, _ := post(t, ts2.URL+"/presence", token, PresenceRequest{Title: "x"}); s != 202 {
@@ -222,6 +231,9 @@ func TestPairingSurvivesRestartAndBruteForceRotatesCode(t *testing.T) {
 	}
 	if code == before {
 		t.Fatal("code must rotate after repeated wrong guesses")
+	}
+	if s, out := post(t, ts2.URL+"/pair", "", map[string]string{"code": code}); s != 403 || out["error"] != "pairing_closed" {
+		t.Fatalf("after repeated wrong guesses pairing must close, got %d %v", s, out)
 	}
 }
 
@@ -250,20 +262,109 @@ func TestReconnectAfterDiscordRestart(t *testing.T) {
 	}
 }
 
-func TestDiscoveryReply(t *testing.T) {
-	go ServeDiscovery(7732)
+func TestDiscoveryOnlyWhilePairing(t *testing.T) {
+	_, s, _, _ := setup(t)
+	go s.ServeDiscovery(7732)
 	time.Sleep(100 * time.Millisecond)
-	conn, err := net.DialUDP("udp4", nil, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: DiscoveryPort})
+	ask := func() string {
+		conn, err := net.DialUDP("udp4", nil, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: DiscoveryPort})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		conn.Write([]byte("DISCOREAD?"))
+		conn.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+		buf := make([]byte, 64)
+		n, _ := conn.Read(buf)
+		return string(buf[:n])
+	}
+	if got := ask(); !strings.HasPrefix(got, "DISCOREAD 1 7732 ") {
+		t.Fatalf("bad discovery reply %q", got)
+	}
+	s.mu.Lock()
+	s.closePairingLocked()
+	s.mu.Unlock()
+	if got := ask(); got != "" {
+		t.Fatalf("discovery must stay quiet while pairing is closed, got %q", got)
+	}
+}
+
+func signed(t *testing.T, url, token string, ts int64, body []byte) int {
+	t.Helper()
+	key := hashToken(token)
+	path := strings.TrimPrefix(url, url[:strings.Index(url[8:], "/")+8])
+	mac := hmac.New(sha256.New, []byte(key))
+	fmt.Fprintf(mac, "%d\nPOST\n%s\n%s", ts, path, body)
+	req, _ := http.NewRequest("POST", url, bytes.NewReader(body))
+	req.Header.Set("Authorization", fmt.Sprintf("DiscoRead-HMAC ts=%d,sig=%s", ts, hex.EncodeToString(mac.Sum(nil))))
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
-	conn.Write([]byte("DISCOREAD?"))
-	conn.SetReadDeadline(time.Now().Add(time.Second))
-	buf := make([]byte, 64)
-	n, err := conn.Read(buf)
-	if err != nil || !strings.HasPrefix(string(buf[:n]), "DISCOREAD 1 7732 ") {
-		t.Fatalf("bad discovery reply %q %v", buf[:n], err)
+	resp.Body.Close()
+	return resp.StatusCode
+}
+
+func TestSignedRequests(t *testing.T) {
+	fake, _, ts, code := setup(t)
+	token := pair(t, ts, *code)
+	body := []byte(`{"book":"b","title":"Xenos"}`)
+	now := time.Now().Unix()
+	if got := signed(t, ts.URL+"/presence", token, now, body); got != 202 {
+		t.Fatalf("a correctly signed request should pass, got %d", got)
+	}
+	if fake.last(t, 1)["details"] != "Xenos" {
+		t.Fatal("signed update not shown")
+	}
+	if got := signed(t, ts.URL+"/presence", "wrong-token", now, body); got != 401 {
+		t.Fatalf("a wrong key must fail, got %d", got)
+	}
+	if got := signed(t, ts.URL+"/presence", token, now-int64(10*time.Minute/time.Second), body); got != 401 {
+		t.Fatalf("an old signature must fail, got %d", got)
+	}
+	// A signature for one body doesn't cover another.
+	key := hashToken(token)
+	mac := hmac.New(sha256.New, []byte(key))
+	fmt.Fprintf(mac, "%d\nPOST\n/presence\n%s", now, body)
+	req, _ := http.NewRequest("POST", ts.URL+"/presence", strings.NewReader(`{"title":"Forged"}`))
+	req.Header.Set("Authorization", fmt.Sprintf("DiscoRead-HMAC ts=%d,sig=%s", now, hex.EncodeToString(mac.Sum(nil))))
+	resp, _ := http.DefaultClient.Do(req)
+	if resp.StatusCode != 401 {
+		t.Fatalf("a changed body must fail, got %d", resp.StatusCode)
+	}
+}
+
+func TestPairingWindow(t *testing.T) {
+	_, s, ts, code := setup(t)
+	s.mu.Lock()
+	s.closePairingLocked()
+	s.mu.Unlock()
+	if st, out := post(t, ts.URL+"/pair", "", map[string]string{"code": *code}); st != 403 || out["error"] != "pairing_closed" {
+		t.Fatalf("pairing while closed: %d %v", st, out)
+	}
+	resp, _ := http.Get(ts.URL + "/healthcheck")
+	var health map[string]any
+	json.NewDecoder(resp.Body).Decode(&health)
+	resp.Body.Close()
+	if _, shown := health["name"]; shown {
+		t.Fatal("the computer's name must stay hidden while pairing is closed")
+	}
+	requestPairing(PairingWindow) // what -code does
+	pair(t, ts, *code)
+	if s.PairingOpen() {
+		t.Fatal("pairing must close after a device pairs")
+	}
+}
+
+func TestCoversCanBeTurnedOff(t *testing.T) {
+	fake, s, ts, code := setup(t)
+	token := pair(t, ts, *code)
+	s.mu.Lock()
+	s.cfg.NoCovers = true
+	s.mu.Unlock()
+	post(t, ts.URL+"/presence", token, PresenceRequest{Book: "a", Title: "Xenos", ISBN: "9780857870698"})
+	if img := fake.last(t, 1)["assets"].(map[string]any)["large_image"]; img != "koreader" {
+		t.Fatalf("covers are off, got %v", img)
 	}
 }
 
