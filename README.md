@@ -27,9 +27,32 @@ Both need to be on the same Wi‑Fi network, unless you add the [optional Tailsc
 
 ## Setup (about two minutes)
 
-### 1. On your computer
+Everything is on the [releases page](https://github.com/tofu-gh/DiscoRead/releases). DiscoRead is in beta, so the newest version is marked **Pre-release**.
 
-Download the helper for your system from the [releases page](https://github.com/tofu-gh/DiscoRead/releases). DiscoRead is in beta, so the newest version is marked **Pre-release**. Nothing else needs installing.
+### 1. Install the plugin on your e-reader
+
+1. Download `discoread.koplugin.zip`, unzip it, and copy the `discoread.koplugin` folder into KOReader's `plugins` folder:
+   - **Kobo:** `.adds/koreader/plugins/`
+   - **Kindle:** `koreader/plugins/`
+   - **PocketBook:** `applications/koreader/plugins/`
+   - **Android and BOOX:** `koreader/plugins/` on internal storage
+
+   Copy the folder itself, so you end up with `plugins/discoread.koplugin/main.lua`. A zip left in `plugins` is ignored. Kobo, Kindle and PocketBook show up as a drive when plugged in by USB. For Android or BOOX with a Mac, see [Copying to an Android or BOOX device from a Mac](#copying-to-an-android-or-boox-device-from-a-mac).
+2. Restart KOReader. On Android, use **Exit** in KOReader's menu, then open it again.
+3. Check that **Discord status** now appears in the **Tools** menu (the wrench).
+
+#### Copying to an Android or BOOX device from a Mac
+
+Android devices don't show up in Finder. Use one of these:
+
+- **Over USB:** install [OpenMTP](https://openmtp.ganeshrvel.com) (free). Plug in the device and, when it asks what the USB connection is for, choose **File transfer**. Open `koreader/plugins/` in OpenMTP and drag in the unzipped `discoread.koplugin` folder.
+- **Over Wi‑Fi, on BOOX:** open **BooxDrop** on the BOOX, open the address it shows in your Mac's browser, and upload `discoread.koplugin.zip`. Then, in the BOOX file manager, unzip it and move the `discoread.koplugin` folder into `koreader/plugins/`.
+
+On Windows and Linux, the device usually appears in the file manager once you choose **File transfer** on it.
+
+### 2. Start the helper on your computer
+
+Download the helper for your system. Nothing else needs installing.
 
 | System | File |
 |---|---|
@@ -38,7 +61,7 @@ Download the helper for your system from the [releases page](https://github.com/
 | Windows | `discoread-windows-x64.exe` (`discoread-windows-arm64.exe` for ARM PCs) |
 | Linux | `discoread-linux-x64.zip` (`discoread-linux-arm64.zip` for ARM) |
 
-When the helper opens, a window shows a **4-digit pairing code**. Keep that window open while you read. Closing it stops your status.
+When the helper opens, a window shows a **4-digit pairing code** and your computer's address. Keep that window open while you read. Closing it stops your status.
 
 #### Mac
 
@@ -68,31 +91,14 @@ Double-click the `.exe`. If SmartScreen warns you, choose **More info ▸ Run an
 
 Unzip the file and run `./discoread` in a terminal.
 
-### 2. On your e-reader
+### 3. Pair them
 
-1. Download `discoread.koplugin.zip` from the same release, unzip it, and copy the `discoread.koplugin` folder into KOReader's `plugins` folder:
-   - **Kobo:** `.adds/koreader/plugins/`
-   - **Kindle:** `koreader/plugins/`
-   - **PocketBook:** `applications/koreader/plugins/`
-   - **Android and BOOX:** `koreader/plugins/` on internal storage
-
-   Copy the folder itself, so you end up with `plugins/discoread.koplugin/main.lua`. Kobo, Kindle and PocketBook show up as a drive when plugged in by USB. For Android or BOOX with a Mac, see [Copying to an Android or BOOX device from a Mac](#copying-to-an-android-or-boox-device-from-a-mac).
-2. Restart KOReader.
-3. Open a book, then go to **Tools ▸ Discord status ▸ Connect to computer…**
-4. Type the 4-digit code from the helper window.
-
-That's it. Your status updates as you read, clears when you close the book or the device sleeps, and clears itself after 10 minutes without reading.
+1. On the e-reader, open a book, then go to **Tools ▸ Discord status ▸ Connect to computer…**
+2. Type the 4-digit code from the helper window.
 
 **If your computer isn't found automatically** (common on Kindle, whose firewall blocks the reply), type the address the helper window shows, such as `192.168.1.20`.
 
-#### Copying to an Android or BOOX device from a Mac
-
-Android devices don't show up in Finder. Use one of these:
-
-- **Over USB:** install [OpenMTP](https://openmtp.ganeshrvel.com) (free). Plug in the device and, when it asks what the USB connection is for, choose **File transfer**. Open `koreader/plugins/` in OpenMTP and drag in the unzipped `discoread.koplugin` folder.
-- **Over Wi‑Fi, on BOOX:** open **BooxDrop** on the BOOX, open the address it shows in your Mac's browser, and upload `discoread.koplugin.zip`. Then, in the BOOX file manager, unzip it and move the `discoread.koplugin` folder into `koreader/plugins/`.
-
-On Windows and Linux, the device usually appears in the file manager once you choose **File transfer** on it.
+That's it. Your status updates as you read, clears when you close the book or the device sleeps, and clears itself after 10 minutes without reading.
 
 ## Optional: reading away from home with Tailscale
 
