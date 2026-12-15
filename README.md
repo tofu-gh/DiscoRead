@@ -149,7 +149,9 @@ The status title comes from the application's name. Discord adds its own "Playin
 
 1. Create the application at <https://discord.com/developers/applications> and name it `Reading`.
 2. Under **Rich Presence ▸ Art Assets**, upload an image with the key `koreader`. It's shown when no cover is found, or when the title is hidden.
-3. Build all six helpers with the application ID baked in:
+3. To publish a release, add the application ID as a repository variable named `DISCORD_CLIENT_ID` (**Settings ▸ Secrets and variables ▸ Actions ▸ Variables**). Then raise `Version` in `companion/server.go` and run the **Release** workflow from the **Actions** tab. It tests, builds every download, and publishes the release.
+
+To build locally instead, pass the application ID to `build.sh`:
 
 ```sh
 ./build.sh <application id>

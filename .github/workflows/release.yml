@@ -1,0 +1,61 @@
+name: Release
+
+# Run from the Actions tab: builds every helper and the plugin, then publishes
+# a GitHub release. The Discord application ID comes from the repository
+# variable DISCORD_CLIENT_ID (Settings ▸ Secrets and variables ▸ Actions ▸ Variables).
+on:
+  workflow_dispatch:
+    inputs:
+      prerelease:
+        description: Mark as a pre-release (beta)
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: companion/go.mod
+
+      - name: Read the version
+        id: version
+        run: |
+          version=$(sed -n 's/^[[:space:]]*Version[[:space:]]*= "\(.*\)"/\1/p' companion/server.go)
+          test -n "$version"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          if git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null; then
+            echo "::error::v$version is already released. Raise Version in companion/server.go first."
+            exit 1
+          fi
+
+      - name: Test
+        run: cd companion && go test ./...
+
+      - name: Build
+        env:
+          DISCORD_CLIENT_ID: ${{ vars.DISCORD_CLIENT_ID }}
+        run: |
+          if [ -z "$DISCORD_CLIENT_ID" ]; then
+            echo "::error::Set the DISCORD_CLIENT_ID repository variable first."
+            exit 1
+          fi
+          ./build.sh "$DISCORD_CLIENT_ID"
+          (cd dist && sha256sum * > SHA256SUMS.txt)
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          flags=()
+          [ "$PRERELEASE" = "true" ] && flags+=(--prerelease)
+          gh release create "$TAG" dist/* --target "$GITHUB_SHA" \
+            --title "DiscoRead ${TAG#v}" --notes-file .github/release-notes.md "${flags[@]}"
