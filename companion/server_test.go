@@ -7,6 +7,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/color"
+	"image/png"
 	"io"
 	"net"
 	"net/http"
@@ -80,22 +83,33 @@ func (f *fakeDiscord) last(t *testing.T, n int) map[string]any {
 func covers(t *testing.T) *CoverFinder {
 	t.Helper()
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
 		switch {
 		case strings.HasPrefix(r.URL.Path, "/b/isbn/9780857870698"):
 			w.WriteHeader(200)
 		case strings.HasPrefix(r.URL.Path, "/b/isbn/"):
 			w.WriteHeader(404)
-		case r.URL.Path == "/search.json" && r.URL.Query().Get("title") == "Between Two Fires":
-			w.Write([]byte(`{"docs":[{"cover_i":0},{"cover_i":42}]}`))
+		case r.URL.Path == "/search.json" && q.Get("title") == "Between Two Fires":
+			w.Write([]byte(`{"docs":[{"title":"Between Two Fires","author_name":["Christopher Buehlman"],"cover_i":0},
+				{"title":"Between Two Fires","author_name":["Christopher Buehlman"],"cover_i":42}]}`))
+		case r.URL.Path == "/search.json" && q.Get("title") == "Starving Saints" && q.Get("author") == "":
+			// A same-titled book by someone else must not be used.
+			w.Write([]byte(`{"docs":[{"title":"Starving Saints","author_name":["Someone Else"],"cover_i":7}]}`))
 		case r.URL.Path == "/search.json":
 			w.Write([]byte(`{"docs":[]}`))
+		case r.URL.Path == "/books/v1/volumes" && strings.Contains(q.Get("q"), `intitle:"HIS BLACK TONGUE"`) &&
+			strings.Contains(q.Get("q"), `inauthor:"luthi"`):
+			w.Write([]byte(`{"items":[{"volumeInfo":{"title":"His Black Tongue","authors":["Mitchell Luthi"],
+				"imageLinks":{"thumbnail":"http://books.google.com/books/content?id=hbt&zoom=1&edge=curl"}}}]}`))
+		case r.URL.Path == "/books/v1/volumes":
+			w.Write([]byte(`{"items":[]}`))
 		case r.URL.Path == "/search":
 			w.Write([]byte(`{"results":[]}`))
 		}
 	}))
 	t.Cleanup(api.Close)
 	c := NewCoverFinder()
-	c.OpenLibrary, c.OpenLibraryCovers, c.ITunes = api.URL, api.URL, api.URL
+	c.OpenLibrary, c.OpenLibraryCovers, c.GoogleBooks, c.ITunes = api.URL, api.URL, api.URL, api.URL
 	return c
 }
 
@@ -432,5 +446,137 @@ func TestAskRemote(t *testing.T) {
 	out.Reset()
 	if got := AskRemote(strings.NewReader("\n"), &out, 7732, nil); got != "" || !strings.Contains(out.String(), "Skipped") {
 		t.Fatalf("Return should skip, got %q", got)
+	}
+}
+
+func TestCoverSearchMatching(t *testing.T) {
+	c := covers(t)
+	// All caps with a stray full stop, an accented author: found on Google Books.
+	got := c.Find("HIS BLACK TONGUE.", []string{"Mitchell Lüthi"}, "")
+	if !strings.Contains(got, "books.google.com") || !strings.Contains(got, "https%3A%2F%2F") || strings.Contains(got, "edge") {
+		t.Fatalf("expected the Google Books cover over https without the curl effect, got %q", got)
+	}
+	// More than one author: the first one is searched, not a joined list.
+	if got := c.Find("Between Two Fires", []string{"Christopher Buehlman", "An Illustrator"}, ""); !strings.Contains(got, "%2Fb%2Fid%2F42-L.jpg") {
+		t.Fatalf("first author should be used, got %q", got)
+	}
+	// A same-titled book by someone else is not used.
+	if got := c.Find("Starving Saints", []string{"Caitlin Starling"}, ""); got != "" {
+		t.Fatalf("must not use another author's cover, got %q", got)
+	}
+}
+
+func TestFoldAndMatch(t *testing.T) {
+	if fold("HIS BLACK TONGUE.") != fold("His Black Tongue") || fold("Lüthi") != "luthi" {
+		t.Fatal("folding failed")
+	}
+	for _, c := range []struct {
+		found, wanted string
+		want          bool
+	}{
+		{"His Black Tongue", "HIS BLACK TONGUE.", true},
+		{"The Devils: A Novel", "The Devils", true},
+		{"Devils", "The Devils", true},
+		{"The Devil Wears Prada", "The Devils", false},
+		{"Xenos", "Malleus", false},
+	} {
+		if got := titleMatches(c.found, c.wanted); got != c.want {
+			t.Errorf("titleMatches(%q, %q) = %v", c.found, c.wanted, got)
+		}
+	}
+	if !authorMatches([]string{"Mitchell Luthi"}, "Mitchell Lüthi") || authorMatches([]string{"Someone Else"}, "Mitchell Lüthi") {
+		t.Fatal("author matching failed")
+	}
+}
+
+func testPNG(t *testing.T, w, h int) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			img.Set(x, y, color.RGBA{200, 30, 30, 255})
+		}
+	}
+	var buf bytes.Buffer
+	png.Encode(&buf, img)
+	return buf.Bytes()
+}
+
+func TestBookCoverThroughFunnel(t *testing.T) {
+	fake, s, ts, code := setup(t) // setup gives the helper an https:// away address
+	token := pair(t, ts, *code)
+	body := PresenceRequest{Book: "hbt", Title: "HIS BLACK TONGUE.", Authors: []string{"Mitchell Lüthi"}}
+
+	status, out := post(t, ts.URL+"/presence", token, body)
+	if status != 202 || out["want_cover"] != true {
+		t.Fatalf("the helper should ask for the cover, got %d %v", status, out)
+	}
+	fake.last(t, 1)
+
+	req, _ := http.NewRequest("POST", ts.URL+"/cover?book=hbt", bytes.NewReader(testPNG(t, 300, 450)))
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != 200 {
+		t.Fatalf("cover upload: %v %v", resp.StatusCode, err)
+	}
+	resp.Body.Close()
+
+	// The status is redrawn with the book's own cover, at a random address.
+	a := fake.last(t, 2)
+	img := a["assets"].(map[string]any)["large_image"].(string)
+	if !strings.HasPrefix(img, "https://reader-mac.tail1234.ts.net/c/") || !strings.HasSuffix(img, ".png") {
+		t.Fatalf("expected the book's cover on the Funnel address, got %q", img)
+	}
+	path := strings.TrimPrefix(img, "https://reader-mac.tail1234.ts.net")
+	resp, err = http.Get(ts.URL + path)
+	if err != nil || resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "image/png" {
+		t.Fatalf("serving the cover failed: %v", err)
+	}
+	served, _, _ := image.Decode(resp.Body)
+	resp.Body.Close()
+	if b := served.Bounds(); b.Dx() != 600 || b.Dy() != 600 {
+		t.Fatalf("cover should be padded to 600x600, got %v", b)
+	}
+	if _, _, _, alpha := served.At(10, 300).RGBA(); alpha != 0 {
+		t.Fatal("the padding beside a portrait cover should be transparent")
+	}
+	if r, _, _, _ := served.At(300, 300).RGBA(); r>>8 < 190 {
+		t.Fatal("the cover itself should be in the middle")
+	}
+
+	// Asked once per book; a guessed address finds nothing; titles hidden never ask.
+	if _, out := post(t, ts.URL+"/presence", token, body); out["want_cover"] != false {
+		t.Fatal("the cover must not be asked for twice")
+	}
+	if resp, _ := http.Get(ts.URL + "/c/0123456789abcdef0123456789abcdef.png"); resp.StatusCode != 404 {
+		t.Fatal("unknown covers must 404")
+	}
+	if _, out := post(t, ts.URL+"/presence", token, PresenceRequest{Book: "other", Title: "x", HideTitle: true}); out["want_cover"] != false {
+		t.Fatal("a hidden title must never ask for the cover")
+	}
+
+	// Without a public https address, covers are never asked for.
+	s.mu.Lock()
+	s.cfg.Remote = "http://100.101.102.103:7732"
+	s.mu.Unlock()
+	if _, out := post(t, ts.URL+"/presence", token, PresenceRequest{Book: "new", Title: "y"}); out["want_cover"] != false {
+		t.Fatal("covers need a public https address")
+	}
+}
+
+func TestPrepareCoverRejectsBadInput(t *testing.T) {
+	if _, err := PrepareCover([]byte("<svg/>")); err == nil {
+		t.Fatal("non-images must be rejected")
+	}
+	if _, err := PrepareCover(testPNG(t, 9000, 10)); err == nil {
+		t.Fatal("oversized images must be rejected")
+	}
+	out, err := PrepareCover(testPNG(t, 1200, 800)) // landscape is padded top and bottom
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, _ := png.Decode(bytes.NewReader(out))
+	if _, _, _, a := img.At(300, 10).RGBA(); a != 0 {
+		t.Fatal("expected transparent padding above a landscape cover")
 	}
 }

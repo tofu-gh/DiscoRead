@@ -32,10 +32,13 @@ def wait_for(n):
         time.sleep(0.05)
     raise AssertionError(f"expected {n} activities, got {activities()}")
 
+def http_request_hex(url, method, headers, body_hex):
+    return http_request(url, method, headers, bytes.fromhex(body_hex))
+
 # Python implementations of the KOReader/LuaSocket pieces the plugin uses.
 def http_request(url, method, headers, body):
     if headers and headers["Authorization"]: auth_headers.append(headers["Authorization"])
-    req = urllib.request.Request(url, data=body.encode() if body else None, method=method, headers=dict(headers.items()) if headers else {})
+    req = urllib.request.Request(url, data=(body if isinstance(body, bytes) else body.encode()) if body else None, method=method, headers=dict(headers.items()) if headers else {})
     try:
         with urllib.request.urlopen(req, timeout=3) as r: return r.status, r.read().decode()
     except urllib.error.HTTPError as e: return e.code, e.read().decode()
@@ -56,6 +59,7 @@ lua = LuaRuntime(unpack_returned_tuples=True)
 g = lua.globals()
 g.py_http = http_request
 g.py_udp = lambda: UDP()
+g.py_http_hex = http_request_hex
 def to_py(x):
     if hasattr(x, "items"):
         keys = list(x.keys())
@@ -66,7 +70,7 @@ def to_py(x):
 import hashlib, hmac as hmac_mod
 auth_headers = []
 g.py_sha256 = lambda s: hashlib.sha256(s.encode()).hexdigest()
-g.py_hmac = lambda key, msg: hmac_mod.new(key.encode(), msg.encode(), hashlib.sha256).hexdigest()
+g.py_hmac_hex = lambda key, msg_hex: hmac_mod.new(key.encode(), bytes.fromhex(msg_hex), hashlib.sha256).hexdigest()
 ca_file = os.path.join(tmp, "ca-bundle.crt"); open(ca_file, "w").write("test")
 g.ca_file = ca_file
 g.py_json_decode = lambda s: lua.table_from(json.loads(s), recursive=True)
@@ -172,5 +176,34 @@ time.sleep(0.5)
 run("connect")
 assert "connect for the first time on the same Wi‑Fi" in lua.eval("notes[#notes]"), lua.eval("notes[#notes]")
 
+# The book's own cover, through a Funnel address: sent once, shown on Discord.
+helper.terminate(); helper.wait()
+helper = subprocess.Popen([binary, "-port", "17732", "-allow-local-pairing", "-no-update-check", "-remote", "https://example.ts.net"],
+                          env=env, stdout=open(helper_log, "a"), stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+procs.append(helper)
+time.sleep(0.5)
+code = re.findall(r"Pairing code: (\d{4})", open(helper_log).read())[-1]
+g.PAIR_CODE = code
+run("connect")
+assert lua.eval("saved.discoread.remote") == "https://example.ts.net"
+import base64, io, struct, zlib
+def png_bytes(w, h):  # a plain red portrait cover
+    raw = b"".join(b"\x00" + b"\xc8\x1e\x1e" * w for _ in range(h))
+    chunk = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+g.COVER_HEX = png_bytes(200, 300).hex()
+n = len(activities())
+run("cover")
+for _ in range(100):
+    acts = [a for a in activities()[n:] if a and a["assets"]["large_image"].startswith("https://example.ts.net/c/")]
+    if acts: break
+    time.sleep(0.05)
+assert acts, activities()[n:]
+cover_path = acts[-1]["assets"]["large_image"].replace("https://example.ts.net", "")
+with urllib.request.urlopen("http://127.0.0.1:17732" + cover_path) as r:
+    served = r.read()
+    assert r.headers["Content-Type"] == "image/png" and served[:8] == b"\x89PNG\r\n\x1a\n"
+    assert struct.unpack(">II", served[16:24]) == (600, 600), "cover is padded to a 600x600 square"
+
 helper.terminate(); discord.terminate()
-print("end-to-end passed: discovery, pairing, status, page turns, hidden title, typed IP with away address, skipped away question, Funnel pairing refused, signed requests, pairing closes after use and -code reopens it, plugin update (broken rejected, good installed), away-from-home fallback over HTTPS, clear, unpair, wrong code")
+print("end-to-end passed: discovery, pairing, status, page turns, hidden title, typed IP with away address, skipped away question, Funnel pairing refused, signed requests, pairing closes after use and -code reopens it, plugin update (broken rejected, good installed), away-from-home fallback over HTTPS, the book's own cover through Funnel, clear, unpair, wrong code")

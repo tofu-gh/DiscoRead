@@ -11,9 +11,18 @@ local ltn12 = {
   sink = { table = function(t) return function(chunk) if chunk then t[#t + 1] = chunk end return 1 end end },
 }
 
+-- Binary data can't cross into Python as text, so it goes as hex.
+function tohex(s) return (s:gsub(".", function(c) return string.format("%02x", c:byte()) end)) end
+function fromhex(h) return (h:gsub("%x%x", function(x) return string.char(tonumber(x, 16)) end)) end
+
 local http = { request = function(req)
   local body = req.source and req.source() or nil
-  local status, text = py_http(req.url, req.method, req.headers, body)
+  local status, text
+  if body and req.headers["Content-Type"] == "application/octet-stream" then
+    status, text = py_http_hex(req.url, req.method, req.headers, tohex(body))
+  else
+    status, text = py_http(req.url, req.method, req.headers, body)
+  end
   if not status then return nil, text end
   if text and req.sink then req.sink(text) end
   return 1, status, {}, "HTTP"
@@ -91,7 +100,7 @@ local stubs = {
   ["ffi/util"] = { template = function(s, ...) local a = { ... }; return (s:gsub("%%(%d)", function(i) return tostring(a[tonumber(i)]) end)) end },
   ["ui/network/manager"] = { isOnline = function() return true end, runWhenOnline = function(_, f) f() end },
   socketutil = { set_timeout = function() end, reset_timeout = function() end },
-  ["ffi/sha2"] = { sha256 = function(s) return py_sha256(s) end, hmac = function(_, key, msg) return py_hmac(key, msg) end },
+  ["ffi/sha2"] = { sha256 = function(s) return py_sha256(s) end, hmac = function(_, key, msg) return py_hmac_hex(key, tohex(msg)) end },
   json = JSON, ltn12 = ltn12, ["socket.http"] = http, ["ssl.https"] = https, socket = socket,
 }
 local real_require = require
@@ -165,6 +174,16 @@ function run_step(step)
     local before = confirms
     plugin:checkForUpdate(false)
     assert(confirms == before, "automatic check ran twice in a day")
+  elseif step == "cover" then
+    -- A book with its own cover, read with a helper that has a Funnel address.
+    plugin.coverImage = function() return fromhex(COVER_HEX) end
+    saved.discoread.hide_title = false
+    ui.document = { file = "/mnt/us/documents/His Black Tongue.epub" }
+    ui.doc_settings = { readSetting = function() return "a1b2c3d4e5f60718293a4b5c6d7e8f90" end }
+    ui.doc_props = { title = "HIS BLACK TONGUE.", authors = "Mitchell Lüthi" }
+    ui.rolling = { getLastPercent = function() return 0.25 end }
+    plugin.last_sent, plugin.quiet_until = 0, 0
+    plugin:onReaderReady()
   elseif step == "close" then
     plugin:onCloseDocument()
   end

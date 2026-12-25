@@ -15,7 +15,7 @@ local logger = require("logger")
 local _ = require("gettext")
 local T = require("ffi/util").template
 
-local VERSION = "0.1.5"
+local VERSION = "0.1.6"
 local REPO = "tofu-gh/DiscoRead"
 local UPDATE_CHECK_INTERVAL = 24 * 60 * 60
 
@@ -28,6 +28,7 @@ local DISCOVERY_SECONDS = 2
 local QUIET_SECONDS = 4        -- wait for page turns to settle
 local MIN_INTERVAL = 30        -- never send more often than this while reading
 local REPEAT_INTERVAL = 300    -- resend unchanged progress this often
+local MAX_COVER_UPLOAD = 1024 * 1024 -- larger covers are sent scaled down
 local FAILURE_BACKOFF = 300    -- after an unreachable computer, stay quiet this long
 
 local DiscoRead = WidgetContainer:extend{
@@ -381,16 +382,16 @@ function DiscoRead:addresses()
 end
 
 -- Sends to the home or away address, whichever answers, and remembers it.
-function DiscoRead:post(path, payload)
+function DiscoRead:post(path, payload, raw)
     local status
     for _i, server in ipairs(self:addresses()) do
-        local ok, code, body = self:request(server, self.settings.token, "POST", path, payload)
+        local ok, code, body = self:request(server, self.settings.token, "POST", path, payload, raw)
         if code == 401 and type(body) == "table" and type(body.time) == "number" then
             -- Maybe only this device's clock is wrong: correct it and retry once.
             local offset = body.time - os.time()
             if math.abs(offset - (self.clock_offset or 0)) > 30 then
                 self.clock_offset = offset
-                ok, code, body = self:request(server, self.settings.token, "POST", path, payload)
+                ok, code, body = self:request(server, self.settings.token, "POST", path, payload, raw)
             end
         end
         if type(code) == "number" then
@@ -501,7 +502,7 @@ local function authorization(token, method, path, body, now)
 end
 
 -- Returns ok, status code, decoded JSON body.
-function DiscoRead:request(server, token, method, path, payload)
+function DiscoRead:request(server, token, method, path, payload, raw)
     local https = server:find("^https://") ~= nil
     local tls = https and self:tlsParams()
     if https and not tls then
@@ -513,15 +514,17 @@ function DiscoRead:request(server, token, method, path, payload)
     local socketutil = require("socketutil")
     local JSON = require("json")
 
-    local body = payload and JSON.encode(payload) or nil
+    local body = raw or (payload and JSON.encode(payload)) or nil
     local headers = { ["Accept"] = "application/json" }
     if body then
-        headers["Content-Type"] = "application/json"
+        headers["Content-Type"] = raw and "application/octet-stream" or "application/json"
         headers["Content-Length"] = tostring(#body)
     end
     if token then
         -- E-reader clocks are often off: use the offset learned from the helper.
-        headers["Authorization"] = authorization(token, method, path, body, os.time() + (self.clock_offset or 0))
+        -- The helper checks the signature against the path without its query.
+        headers["Authorization"] = authorization(token, method, path:gsub("%?.*$", ""), body,
+            os.time() + (self.clock_offset or 0))
     end
 
     local chunks = {}
@@ -621,10 +624,13 @@ function DiscoRead:sendProgress(force)
         return
     end
 
-    local ok, status = self:post("/presence", payload)
+    local ok, status, reply = self:post("/presence", payload)
     if ok then
         self.last_sent = now
         self.last_percent = payload.percent
+        if type(reply) == "table" and reply.want_cover == true then
+            UIManager:nextTick(function() self:sendCover(payload.book) end)
+        end
     elseif status == 401 then
         -- The helper forgot this device: stop until the user connects again.
         self.settings.token = nil
@@ -651,6 +657,72 @@ function DiscoRead:clearPresence()
     self:post("/presence/clear", { book = payload.book })
     self.last_sent = 0
     self.last_percent = nil
+end
+
+-- ── Covers from the book ────────────────────────────────────────────────────
+
+-- The book's own cover, as image file bytes, or nil. EPUBs and similar give
+-- their cover file as it is, in full colour. Other books, or covers over
+-- 1 MB, are rendered and saved as a PNG of at most 600 pixels.
+function DiscoRead:coverImage()
+    local document = self.ui.document
+    if not document then return nil end
+
+    local ok, data = pcall(function()
+        local cre = document._document
+        if not (cre and cre.getCoverPageImageData) then return nil end
+        local ffi = require("ffi")
+        local ptr, size = cre:getCoverPageImageData()
+        if ptr == nil or type(size) ~= "number" or size <= 0 then return nil end
+        local bytes = ffi.string(ptr, size)
+        pcall(ffi.cdef, "void free(void *ptr);")
+        pcall(ffi.C.free, ptr)
+        return bytes
+    end)
+    if ok and type(data) == "string" and #data <= MAX_COVER_UPLOAD then return data end
+
+    local ok2, png = pcall(function()
+        if not document.getCoverPageImage then return nil end
+        local bb = document:getCoverPageImage()
+        if not bb then return nil end
+        local w, h = bb:getWidth(), bb:getHeight()
+        local scale = math.min(1, 600 / math.max(w, h))
+        if scale < 1 then
+            local RenderImage = require("ui/renderimage")
+            local scaled = RenderImage:scaleBlitBuffer(bb, math.floor(w * scale), math.floor(h * scale))
+            bb:free()
+            bb = scaled
+        end
+        local DataStorage = require("datastorage")
+        local path = DataStorage:getDataDir() .. "/cache/discoread-cover.png"
+        pcall(require("libs/libkoreader-lfs").mkdir, DataStorage:getDataDir() .. "/cache")
+        local written = false
+        if bb.writeToFile then written = pcall(bb.writeToFile, bb, path, "png") end
+        if not written and bb.writePNG then written = pcall(bb.writePNG, bb, path) end
+        bb:free()
+        if not written then return nil end
+        local f = io.open(path, "rb")
+        if not f then return nil end
+        local bytes = f:read("*a")
+        f:close()
+        os.remove(path)
+        return bytes
+    end)
+    if ok2 and type(png) == "string" and #png > 0 and #png <= MAX_COVER_UPLOAD then return png end
+    return nil
+end
+
+-- Sends the cover once per book, when the helper asks for it: only helpers
+-- with a public Tailscale Funnel address do, since Discord must fetch it.
+function DiscoRead:sendCover(book)
+    self.covers_sent = self.covers_sent or {}
+    if not book or self.covers_sent[book] or self.settings.hide_title then return end
+    self.covers_sent[book] = true
+    local data = self:coverImage()
+    if not data then return end
+    local escaped = tostring(book):gsub("[^%w%-%._~]", function(c) return string.format("%%%02X", c:byte()) end)
+    local ok, status = self:post("/cover?book=" .. escaped, nil, data)
+    if not ok then logger.info("DiscoRead: cover not sent:", status) end
 end
 
 -- ── Updates ─────────────────────────────────────────────────────────────────

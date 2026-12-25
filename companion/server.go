@@ -25,7 +25,7 @@ import (
 )
 
 const (
-	Version         = "0.1.5"
+	Version         = "0.1.6"
 	IdleTimeout     = 10 * time.Minute
 	maxPairFailures = 5
 	PairingWindow   = 10 * time.Minute
@@ -93,6 +93,7 @@ type PresenceRequest struct {
 type Server struct {
 	Discord    *Discord
 	Covers     *CoverFinder
+	Local      *CoverStore // covers sent from the book itself
 	ConfigPath string
 	OnCode     func(code string) // shows a new pairing code to the user
 	// AllowLocalPairing accepts pairing from this computer itself. Off by
@@ -108,12 +109,13 @@ type Server struct {
 	sessionStart int64
 	lastUpdate   time.Time
 	pending      *PresenceRequest
+	lastShown    *PresenceRequest // to redraw the status when a cover arrives
 	clearPending bool
 	wake         chan struct{}
 }
 
 func NewServer(d *Discord, covers *CoverFinder, cfgPath string, cfg *Config, onCode func(string)) *Server {
-	s := &Server{Discord: d, Covers: covers, ConfigPath: cfgPath, cfg: cfg, OnCode: onCode,
+	s := &Server{Discord: d, Covers: covers, Local: NewCoverStore(), ConfigPath: cfgPath, cfg: cfg, OnCode: onCode,
 		wake: make(chan struct{}, 1)}
 	s.newCodeLocked()
 	go s.worker()
@@ -169,7 +171,74 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /pair", s.pair)
 	mux.HandleFunc("POST /presence", s.authorized(s.presence))
 	mux.HandleFunc("POST /presence/clear", s.authorized(s.clear))
-	return http.MaxBytesHandler(mux, 16<<10)
+	mux.HandleFunc("POST /cover", s.authorized(s.uploadCover))
+	mux.HandleFunc("GET /c/{file}", s.serveCover)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		limit := int64(16 << 10)
+		if r.URL.Path == "/cover" {
+			limit = maxCoverUpload
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, limit)
+		mux.ServeHTTP(w, r)
+	})
+}
+
+// publicBase is the helper's public https:// address (Tailscale Funnel), or
+// "" when Discord has no way to reach it.
+func (s *Server) publicBase() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if strings.HasPrefix(s.cfg.Remote, "https://") {
+		return strings.TrimRight(s.cfg.Remote, "/")
+	}
+	return ""
+}
+
+// wantsCover says whether the plugin should send this book's own cover.
+func (s *Server) wantsCover(req *PresenceRequest) bool {
+	return !req.HideTitle && req.Book != "" && s.publicBase() != "" && !s.Local.Has(req.Book)
+}
+
+func (s *Server) uploadCover(w http.ResponseWriter, r *http.Request) {
+	book := cleanText(r.URL.Query().Get("book"), 64)
+	if book == "" || s.publicBase() == "" {
+		writeJSON(w, 400, map[string]string{"error": "no public address for covers"})
+		return
+	}
+	data, err := io.ReadAll(r.Body)
+	if err != nil {
+		writeJSON(w, 413, map[string]string{"error": "cover too large"})
+		return
+	}
+	img, err := PrepareCover(data)
+	if err != nil {
+		writeJSON(w, 400, map[string]string{"error": err.Error()})
+		return
+	}
+	s.Local.Put(book, img)
+	s.mu.Lock()
+	if s.currentBook == book && s.lastShown != nil && s.pending == nil && !s.clearPending {
+		again := *s.lastShown
+		s.pending = &again
+	}
+	s.mu.Unlock()
+	s.signal()
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+func (s *Server) serveCover(w http.ResponseWriter, r *http.Request) {
+	token, ok := strings.CutSuffix(r.PathValue("file"), ".png")
+	data := s.Local.Get(token)
+	if !ok || data == nil {
+		http.NotFound(w, r)
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", "image/png")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Content-Security-Policy", "default-src 'none'")
+	h.Set("Cache-Control", "public, max-age=86400")
+	_, _ = w.Write(data)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -359,7 +428,7 @@ func (s *Server) presence(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 	s.signal()
 	// Answer at once: the e-reader should never wait for Discord or a cover.
-	writeJSON(w, 202, map[string]string{"status": "accepted"})
+	writeJSON(w, 202, map[string]any{"status": "accepted", "want_cover": s.wantsCover(&req)})
 }
 
 func (s *Server) clear(w http.ResponseWriter, r *http.Request) {
@@ -421,8 +490,15 @@ func (s *Server) show(req *PresenceRequest) {
 	if s.cfg.NoCovers {
 		covers = nil
 	}
+	s.lastShown = req
 	s.mu.Unlock()
-	activity := BuildActivity(req, start, covers)
+	local := ""
+	if base := s.publicBase(); base != "" {
+		if token := s.Local.Token(req.Book); token != "" {
+			local = base + "/c/" + token + ".png"
+		}
+	}
+	activity := BuildActivity(req, start, covers, local)
 	if err := s.Discord.SetActivity(activity); err != nil {
 		log.Printf("Discord status not updated: %v", err)
 		return
@@ -430,7 +506,9 @@ func (s *Server) show(req *PresenceRequest) {
 	log.Printf("Discord status updated.") // titles stay out of the log
 }
 
-func BuildActivity(req *PresenceRequest, start int64, covers *CoverFinder) *Activity {
+// BuildActivity makes the Discord status. The book's own cover (local) comes
+// first, then an online lookup, then the app's own image.
+func BuildActivity(req *PresenceRequest, start int64, covers *CoverFinder, local string) *Activity {
 	author := strings.Join(req.Authors, ", ")
 	activity := &Activity{
 		Details:    "Reading a book",
@@ -440,12 +518,14 @@ func BuildActivity(req *PresenceRequest, start int64, covers *CoverFinder) *Acti
 	if !req.HideTitle && req.Title != "" {
 		activity.Details = req.Title
 		activity.Assets.LargeText = req.Title
-		if covers != nil {
-			if cover := covers.Find(req.Title, author, req.ISBN); cover != "" {
-				activity.Assets.LargeImage = cover
-				activity.Assets.SmallImage = "koreader"
-				activity.Assets.SmallText = "KOReader"
-			}
+		cover := local
+		if cover == "" && covers != nil {
+			cover = covers.Find(req.Title, req.Authors, req.ISBN)
+		}
+		if cover != "" {
+			activity.Assets.LargeImage = cover
+			activity.Assets.SmallImage = "koreader"
+			activity.Assets.SmallText = "KOReader"
 		}
 	}
 	var parts []string

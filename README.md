@@ -187,7 +187,7 @@ Go to [Step 5](#step-5-optional-running-in-the-background).
 
 #### 4b. Tailscale Funnel
 
-Funnel gives the helper a public HTTPS address, so the e-reader needs no Tailscale at all. Through Funnel, the helper only accepts status updates from e-readers you've already paired, refuses pairing, and doesn't reveal your computer's name.
+Funnel gives the helper a public HTTPS address, so the e-reader needs no Tailscale at all. It also lets your status show each book's own cover, even for books that can't be found online. Through Funnel, the helper only accepts status updates from e-readers you've already paired, refuses pairing, and doesn't reveal your computer's name.
 
 1. **Is the computer a Mac?**
    - **Yes:** Funnel needs the open-source version of Tailscale, not the App Store app. Install it with `brew install tailscale`, then sign in.
@@ -280,7 +280,9 @@ Update both parts when you can. Your pairing and settings are kept.
 **What leaves your devices**
 
 - The plugin sends the book's title, authors, ISBN and your progress only to your helper.
-- To find a cover, the helper sends the title, author and ISBN to Open Library and Apple Books. Discord then loads the cover through the wsrv.nl image proxy, which pads it to Discord's square frame. Run the helper with `-covers off` to stop cover lookups, or hide the title, which stops them too.
+- **Covers from the book itself:** when the helper has a Tailscale Funnel address ([Step 4b](#4b-tailscale-funnel)), the plugin sends the book's own cover once, and the helper shows it to Discord from a random address on that Funnel address. Nothing goes to an outside service. The helper redraws each cover as a fresh PNG, keeps only the 20 most recent in memory, and forgets them when it stops. Anyone with the address can open it, just as anyone who sees your status can see the cover.
+- **Covers found online:** otherwise, the helper sends the title, first author and ISBN to Open Library, Google Books and Apple Books, and only uses a result whose title and author match. Discord then loads that cover through the wsrv.nl image proxy, which pads it to Discord's square frame. Run the helper with `-covers off` to stop these lookups.
+- Hiding the title stops both kinds of cover.
 - Both parts check GitHub for updates. They send nothing about you or your reading.
 - The helper's log never contains book titles.
 
@@ -328,7 +330,7 @@ Helper options:
 | `-install` | Runs DiscoRead in the background, starting at login. See [Step 5](#step-5-optional-running-in-the-background). |
 | `-uninstall` | Stops running in the background. Pairings are kept. |
 | `-code` | Shows the pairing code, and opens pairing for 10 minutes. |
-| `-covers off` | Stops looking up covers online. `-covers on` turns it back on. |
+| `-covers off` | Stops looking up covers online. Covers from the book itself, through Funnel, are still used. `-covers on` turns lookups back on. |
 | `-setup` | Asks for the away-from-home address again. |
 | `-update` | Installs the newest version, if there is one. |
 | `-no-update-check` | Doesn't check for a newer version at startup. |

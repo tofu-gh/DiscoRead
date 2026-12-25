@@ -1,23 +1,21 @@
-Beta. A security and privacy release. Update both parts.
+Beta. Better covers on your Discord status.
 
-### Security
+### New
 
-- **Signed requests:** each e-reader signs its requests with its key, so the key never crosses the network. Someone else on your Wi‑Fi can no longer copy it.
-- **Pairing opens only when you ask:** for 10 minutes after you open the helper in a window, after `-install`, or after `-code`. It closes as soon as an e-reader pairs, and after 5 wrong codes. Guessing the code is no longer practical.
-- **Quiet on shared networks:** while pairing is closed, the helper doesn't answer searches and doesn't reveal your computer's name.
-- **Checked updates:** the plugin downloads updates only from GitHub over HTTPS, checking certificates against KOReader's built-in list, and doesn't update itself if KOReader has no such list. The helper refuses update downloads from anywhere but GitHub.
-- **Wrong clocks handled:** an e-reader with a wrong clock still gets through, because it corrects for the difference with the computer.
+- **Covers from the book itself:** if your helper has a Tailscale Funnel address (README, Step 4b), the plugin now sends the book's own cover once, and your status shows it. This works even for books that can't be found online. The cover goes only to your helper, which shows it to Discord from a random address and keeps just the 20 most recent, in memory.
+- **Better online cover search** for everyone else:
+  - searches with the first author, not a list of all of them
+  - ignores capitals, accents and stray punctuation, so "HIS BLACK TONGUE." finds "His Black Tongue" and "Lüthi" finds "Luthi"
+  - adds Google Books as a source
+  - tries the title alone when title and author find nothing, but only uses a result by the same author, so it never shows another book's cover
 
 ### Privacy
 
-- The helper's log no longer contains book titles.
-- Status updates no longer include the e-reader's model.
-- New: run the helper with `-covers off` to stop looking up covers online.
-- The README has a new **Privacy and security** section that lists exactly what leaves your devices.
+Cover lookups now also go to Google Books. As before, only the title, first author and ISBN are sent, and `-covers off` stops lookups. Hiding the title stops covers of both kinds. See **Privacy and security** in the README.
 
 ### Updating
 
-From 0.1.3 or 0.1.4, both parts offer this update themselves. Your pairing is kept. To pair another e-reader later, run the helper with `-code` to open pairing.
+From 0.1.3 or later, both parts offer this update themselves. Update both: the plugin sends covers, and the helper shows them.
 
 ### Downloads
 
