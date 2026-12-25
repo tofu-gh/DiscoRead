@@ -39,6 +39,11 @@ func installService(exe string, args []string) error {
 	return nil
 }
 
+// stopService stops the background copy and leaves it set up.
+func stopService() {
+	_, _ = runCommand("systemctl", "--user", "stop", "discoread.service")
+}
+
 func uninstallService() error {
 	_, _ = runCommand("systemctl", "--user", "disable", "--now", "discoread.service")
 	if err := os.Remove(unitPath()); err != nil && !os.IsNotExist(err) {

@@ -25,7 +25,7 @@ import (
 )
 
 const (
-	Version         = "0.1.6"
+	Version         = "0.1.7"
 	IdleTimeout     = 10 * time.Minute
 	maxPairFailures = 5
 	PairingWindow   = 10 * time.Minute
@@ -36,10 +36,11 @@ const (
 
 type Config struct {
 	ClientID string            `json:"client_id,omitempty"`
-	NoCovers bool              `json:"no_covers,omitempty"`    // don't look up covers online
-	Remote   string            `json:"remote,omitempty"`       // address for when the e-reader is away from home
-	Asked    bool              `json:"asked_remote,omitempty"` // the first-run question was answered
-	Devices  map[string]string `json:"devices"`                // sha256(token) -> device name
+	NoCovers bool              `json:"no_covers,omitempty"`      // don't look up covers online
+	Remote   string            `json:"remote,omitempty"`         // address for when the e-reader is away from home
+	Asked    bool              `json:"asked_remote,omitempty"`   // the first-run question was answered
+	Offered  string            `json:"offered_funnel,omitempty"` // Funnel address already offered once
+	Devices  map[string]string `json:"devices"`                  // sha256(token) -> device name
 }
 
 func configPath() string {

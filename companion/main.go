@@ -126,11 +126,19 @@ func main() {
 		fmt.Printf("DiscoRead %s — keep this window open while you read.\n", Version)
 	}
 
-	// First run in a terminal: ask once for the optional away-from-home address.
-	if (*setup || (!cfg.Asked && cfg.Remote == "")) && isInteractive() {
-		cfg.Remote = AskRemote(os.Stdin, os.Stdout, *port, TailscaleAddresses())
-		cfg.Asked = true
-		_ = cfg.save(cfgPath)
+	// In a terminal, ask for the optional away-from-home address: on first
+	// run, with -setup, and once when Funnel newly passes to this helper.
+	if isInteractive() {
+		funnel := FunnelAddress(*port)
+		newFunnel := funnel != "" && funnel != cfg.Remote && funnel != cfg.Offered
+		if *setup || (!cfg.Asked && cfg.Remote == "") || newFunnel {
+			cfg.Remote = AskRemote(os.Stdin, os.Stdout, *port, TailscaleAddresses(), funnel)
+			cfg.Asked = true
+			if funnel != "" {
+				cfg.Offered = funnel
+			}
+			_ = cfg.save(cfgPath)
+		}
 	}
 
 	if *install {

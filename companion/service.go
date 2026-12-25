@@ -22,7 +22,9 @@ import (
 const serviceLabel = "io.github.tofu-gh.discoread"
 
 // runCommand runs a system tool. Swappable in tests.
-var runCommand = func(name string, args ...string) (string, error) {
+var runCommand = defaultRunCommand
+
+func defaultRunCommand(name string, args ...string) (string, error) {
 	out, err := exec.Command(name, args...).CombinedOutput()
 	return string(out), err
 }
@@ -250,8 +252,17 @@ func waitHealthy(port int, timeout time.Duration) bool {
 
 // Install sets up background running and starts it.
 func Install(port int, out io.Writer) error {
-	if !portFree(port) {
-		return fmt.Errorf("port %d is in use. If DiscoRead is open in another window, close it, then run -install again", port)
+	if !portFree(port) && waitHealthy(port, time.Second) {
+		// Usually an older background copy: stop it so this one replaces it.
+		stopService()
+		for i := 0; i < 50 && !portFree(port); i++ {
+			time.Sleep(200 * time.Millisecond)
+		}
+		if !portFree(port) {
+			return fmt.Errorf("DiscoRead is already open in another window. Close that window, then run -install again")
+		}
+	} else if !portFree(port) {
+		return fmt.Errorf("port %d is in use by another program", port)
 	}
 	self, err := os.Executable()
 	if err != nil {

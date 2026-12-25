@@ -1,21 +1,22 @@
-Beta. Better covers on your Discord status.
+Beta. One line installs the helper.
 
 ### New
 
-- **Covers from the book itself:** if your helper has a Tailscale Funnel address (README, Step 4b), the plugin now sends the book's own cover once, and your status shows it. This works even for books that can't be found online. The cover goes only to your helper, which shows it to Discord from a random address and keeps just the 20 most recent, in memory.
-- **Better online cover search** for everyone else:
-  - searches with the first author, not a list of all of them
-  - ignores capitals, accents and stray punctuation, so "HIS BLACK TONGUE." finds "His Black Tongue" and "Lüthi" finds "Luthi"
-  - adds Google Books as a source
-  - tries the title alone when title and author find nothing, but only uses a result by the same author, so it never shows another book's cover
+- **One-line install** on the computer:
+  - **Mac or Linux**, in Terminal: `curl -fsSL https://raw.githubusercontent.com/tofu-gh/DiscoRead/main/install.sh | sh`
+  - **Windows**, in PowerShell: `irm https://raw.githubusercontent.com/tofu-gh/DiscoRead/main/install.ps1 | iex`
 
-### Privacy
+  It downloads the newest helper, checks it against `SHA256SUMS.txt`, and sets it to run in the background at login. There's no Gatekeeper or SmartScreen warning to click through, and no window to keep open. Running it again updates DiscoRead and keeps your pairings.
+- **Finds your Funnel address by itself:** when Tailscale Funnel already passes to the helper, setup shows the `https://…ts.net` address and Return uses it. Turned Funnel on later? Run the install line again and it offers the address once.
+- **Reinstalling just works:** `-install` now replaces a copy already running in the background, with no `-uninstall` first.
 
-Cover lookups now also go to Google Books. As before, only the title, first author and ISBN are sent, and `-covers off` stops lookups. Hiding the title stops covers of both kinds. See **Privacy and security** in the README.
+### Fixed
+
+- On Windows, `-uninstall` run from the installed helper no longer stops itself partway through.
 
 ### Updating
 
-From 0.1.3 or later, both parts offer this update themselves. Update both: the plugin sends covers, and the helper shows them.
+From 0.1.3 or later, both parts offer this update themselves. The plugin only changes its version number, so updating the helper matters most.
 
 ### Downloads
 

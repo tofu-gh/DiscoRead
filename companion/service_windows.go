@@ -4,6 +4,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
 	"syscall"
 )
@@ -22,6 +23,12 @@ func installService(exe string, args []string) error {
 
 func uninstallService() error {
 	_, _ = runCommand("reg", "delete", runKey, "/v", "DiscoRead", "/f")
-	_, _ = runCommand("taskkill", "/IM", "discoread.exe", "/F")
+	stopService()
 	return nil
+}
+
+// stopService ends the background copy, never this process: the installed
+// discoread.exe may be the one running -install or -uninstall.
+func stopService() {
+	_, _ = runCommand("taskkill", "/F", "/IM", "discoread.exe", "/FI", fmt.Sprintf("PID ne %d", os.Getpid()))
 }

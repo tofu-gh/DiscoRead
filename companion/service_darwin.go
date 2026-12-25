@@ -31,6 +31,11 @@ func installService(exe string, args []string) error {
 	return nil
 }
 
+// stopService stops the background copy and leaves it set up.
+func stopService() {
+	_, _ = runCommand("launchctl", "bootout", fmt.Sprintf("gui/%d/%s", os.Getuid(), serviceLabel))
+}
+
 func uninstallService() error {
 	domain := fmt.Sprintf("gui/%d", os.Getuid())
 	_, _ = runCommand("launchctl", "bootout", domain+"/"+serviceLabel)

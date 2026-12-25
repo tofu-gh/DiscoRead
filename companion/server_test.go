@@ -439,13 +439,52 @@ func TestNormalizeRemote(t *testing.T) {
 
 func TestAskRemote(t *testing.T) {
 	var out strings.Builder
-	got := AskRemote(strings.NewReader("100.101.102.103\n"), &out, 7732, []string{"100.101.102.103"})
+	got := AskRemote(strings.NewReader("100.101.102.103\n"), &out, 7732, []string{"100.101.102.103"}, "")
 	if got != "http://100.101.102.103:7732" || !strings.Contains(out.String(), "Tailscale is running here") {
 		t.Fatalf("got %q, output %q", got, out.String())
 	}
 	out.Reset()
-	if got := AskRemote(strings.NewReader("\n"), &out, 7732, nil); got != "" || !strings.Contains(out.String(), "Skipped") {
+	if got := AskRemote(strings.NewReader("\n"), &out, 7732, nil, ""); got != "" || !strings.Contains(out.String(), "Skipped") {
 		t.Fatalf("Return should skip, got %q", got)
+	}
+}
+
+func TestAskRemoteOffersFunnel(t *testing.T) {
+	var out strings.Builder
+	f := "https://ghostmac.tail1234.ts.net"
+	if got := AskRemote(strings.NewReader("\n"), &out, 7732, []string{"100.1.2.3"}, f); got != f {
+		t.Fatalf("Return should accept Funnel, got %q", got)
+	}
+	if got := AskRemote(strings.NewReader("none\n"), &out, 7732, nil, f); got != "" {
+		t.Fatalf("none should skip, got %q", got)
+	}
+	if got := AskRemote(strings.NewReader("100.1.2.3\n"), &out, 7732, nil, f); got != "http://100.1.2.3:7732" {
+		t.Fatalf("typed address should win, got %q", got)
+	}
+}
+
+func TestParseFunnel(t *testing.T) {
+	status := `{"TCP":{"443":{"HTTPS":true}},
+	  "Web":{"ghostmac.tail1234.ts.net:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:7732"}}}},
+	  "AllowFunnel":{"ghostmac.tail1234.ts.net:443":true}}`
+	if got := parseFunnel([]byte(status), 7732); got != "https://ghostmac.tail1234.ts.net" {
+		t.Fatalf("got %q", got)
+	}
+	if got := parseFunnel([]byte(status), 8080); got != "" {
+		t.Fatalf("other port should not match, got %q", got)
+	}
+	served := strings.Replace(status, `"AllowFunnel":{"ghostmac.tail1234.ts.net:443":true}`, `"AllowFunnel":{}`, 1)
+	if got := parseFunnel([]byte(served), 7732); got != "" {
+		t.Fatalf("Serve without Funnel is tailnet-only, got %q", got)
+	}
+	alt := strings.Replace(strings.Replace(status, ":443", ":8443", -1), "127.0.0.1:7732", "localhost:7732", 1)
+	if got := parseFunnel([]byte(alt), 7732); got != "https://ghostmac.tail1234.ts.net:8443" {
+		t.Fatalf("got %q", got)
+	}
+	for _, bad := range []string{"", "not json", "{}"} {
+		if got := parseFunnel([]byte(bad), 7732); got != "" {
+			t.Fatalf("%q gave %q", bad, got)
+		}
 	}
 }
 

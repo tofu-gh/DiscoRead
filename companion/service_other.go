@@ -9,3 +9,5 @@ func installService(exe string, args []string) error {
 }
 
 func uninstallService() error { return nil }
+
+func stopService() {}

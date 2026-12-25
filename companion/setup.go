@@ -73,20 +73,37 @@ func isInteractive() bool {
 var runningInBackground bool
 
 // AskRemote asks once, on first run in a terminal, for the optional
-// away-from-home address. An empty answer skips it.
-func AskRemote(in io.Reader, out io.Writer, port int, tailscale []string) string {
+// away-from-home address. When Funnel already passes to the helper, its
+// address is the default, so Return accepts it.
+func AskRemote(in io.Reader, out io.Writer, port int, tailscale []string, funnel string) string {
 	fmt.Fprintln(out)
 	fmt.Fprintln(out, "Away from home (optional)")
 	fmt.Fprintln(out, "  To update your status when you read away from home, enter this computer's")
 	fmt.Fprintln(out, "  Tailscale address. Step 4 of the README explains the options.")
-	if len(tailscale) > 0 {
+	switch {
+	case funnel != "":
+		fmt.Fprintf(out, "  Funnel is on for DiscoRead here: %s\n", funnel)
+		fmt.Fprintln(out, "  It also lets your status show each book's own cover.")
+		fmt.Fprint(out, "  Press Return to use it, type another address, or type none to skip: ")
+	case len(tailscale) > 0:
 		fmt.Fprintf(out, "  Tailscale is running here. This computer's Tailscale address: %s\n", tailscale[0])
-		fmt.Fprintf(out, "  For Tailscale on the e-reader, enter %s. For Funnel, enter your https://…ts.net address.\n", tailscale[0])
-	} else {
+		fmt.Fprintf(out, "  For Tailscale on the e-reader, enter %s.\n", tailscale[0])
+		fmt.Fprintf(out, "  For Funnel (no Tailscale needed on the e-reader, and book covers), first run:\n")
+		fmt.Fprintf(out, "    tailscale funnel --bg %d\n", port)
+		fmt.Fprintln(out, "  then run DiscoRead with -setup, and it finds the address by itself.")
+		fmt.Fprint(out, "  Address, or press Return to skip: ")
+	default:
 		fmt.Fprintln(out, "  Examples: 100.101.102.103, my-mac, https://my-mac.tail1234.ts.net")
+		fmt.Fprint(out, "  Address, or press Return to skip: ")
 	}
-	fmt.Fprint(out, "  Address, or press Return to skip: ")
 	line, _ := bufio.NewReader(in).ReadString('\n')
+	line = strings.TrimSpace(line)
+	if funnel != "" && line == "" {
+		line = funnel
+	}
+	if strings.EqualFold(line, "none") {
+		line = ""
+	}
 	remote := NormalizeRemote(line, port)
 	if remote == "" {
 		fmt.Fprintln(out, "  Skipped. Run DiscoRead with -setup to add it later.")

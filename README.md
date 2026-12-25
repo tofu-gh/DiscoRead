@@ -27,7 +27,7 @@ Both need to be on the same Wi‑Fi network, unless you add the [optional Tailsc
 
 ## Setup (about two minutes)
 
-Everything is on the [releases page](https://github.com/tofu-gh/DiscoRead/releases). DiscoRead is in beta, so the newest version is marked **Pre-release**.
+Everything is on the [releases page](https://github.com/tofu-gh/DiscoRead/releases). DiscoRead is in beta, so the newest version is marked **Pre-release**. On the computer, one line in Terminal or PowerShell installs the helper.
 
 Follow the steps in order. Where a step asks a question, your answer says which part to read next.
 
@@ -83,7 +83,30 @@ Then go to [Finish step 1](#finish-step-1).
 
 ### Step 2: Start the helper on your computer
 
-Download the helper for your system. Nothing else needs installing.
+**Which computer has Discord on it?**
+
+- **Mac or Linux:** open **Terminal** (on a Mac, it's in Applications ▸ Utilities), paste this line and press Return:
+
+  ```sh
+  curl -fsSL https://raw.githubusercontent.com/tofu-gh/DiscoRead/main/install.sh | sh
+  ```
+
+- **Windows:** open **PowerShell** (search for it in the Start menu), paste this line and press Enter:
+
+  ```powershell
+  irm https://raw.githubusercontent.com/tofu-gh/DiscoRead/main/install.ps1 | iex
+  ```
+
+That one line downloads the newest helper, checks it against the release's checksums, and sets it to run in the background and start by itself when you log in. There's no window to keep open, and no security warning to click through. It updates itself after that, and running the line again is always safe: it updates DiscoRead and keeps your pairings. You can [read the script](install.sh) first ([Windows](install.ps1)).
+
+**If your computer asks about network access**, allow it, so your e-reader can find the computer: on a Mac, click **Allow** if asked whether `discoread` may accept incoming connections; on Windows, allow **Private networks**.
+
+Go to [Finish step 2](#finish-step-2).
+
+<details>
+<summary><b>Prefer to download the file yourself?</b></summary>
+
+Download the helper for your system from the [releases page](https://github.com/tofu-gh/DiscoRead/releases):
 
 | System | File |
 |---|---|
@@ -92,51 +115,22 @@ Download the helper for your system. Nothing else needs installing.
 | Windows | `discoread-windows-x64.exe` (`discoread-windows-arm64.exe` for ARM PCs) |
 | Linux | `discoread-linux-x64.zip` (`discoread-linux-arm64.zip` for ARM) |
 
-**Which computer do you have?**
+- **Mac:** open the zip to get `discoread`, then double-click it. macOS says it can't verify the file: click **Done**. On macOS 15 Sequoia or later, open **System Settings ▸ Privacy & Security**, click **Open Anyway** next to `discoread` and confirm. On macOS 14 or earlier, right-click `discoread`, choose **Open**, then **Open**. If you unzip a newer version over an older `discoread` and Terminal says `killed`, delete the old file first and unzip again.
+- **Windows:** double-click the `.exe`. If SmartScreen warns you, choose **More info ▸ Run anyway**.
+- **Linux:** unzip it and run `./discoread` in a terminal.
 
-- **Mac:** go to [2a](#2a-mac).
-- **Windows:** go to [2b](#2b-windows).
-- **Linux:** go to [2c](#2c-linux).
+The helper then runs in a window, which has to stay open while you read. [Step 5](#step-5-optional-running-in-the-background) explains how to run it in the background instead.
 
-#### 2a. Mac
-
-The helper isn't from the App Store, so macOS asks you to approve it once.
-
-1. Open the downloaded zip to get the `discoread` file. Safari usually unzips it for you. Move it wherever you'd like to keep it, such as your Applications folder.
-2. Double-click `discoread`. macOS says it can't verify the file. Click **Done**.
-3. **Which version of macOS do you have?**
-   - **macOS 15 Sequoia or later:** open **System Settings ▸ Privacy & Security** and scroll down to **Security**. Next to the message about `discoread`, click **Open Anyway**, enter your password, then click **Open Anyway** again. The button only appears for about an hour after you tried to open it.
-   - **macOS 14 Sonoma or earlier:** right-click `discoread`, choose **Open**, then click **Open**.
-4. A Terminal window opens with a pairing code. If macOS asks whether `discoread` may accept incoming network connections, click **Allow**. Without this, your e-reader can't reach it.
-5. Go to [Finish step 2](#finish-step-2).
-
-If you prefer Terminal, this approves and starts it in one go:
-
-```sh
-xattr -d com.apple.quarantine ~/Downloads/discoread && ~/Downloads/discoread
-```
-
-To run the helper without a window, starting by itself when you log in, see [Step 5](#step-5-optional-running-in-the-background).
-
-#### 2b. Windows
-
-1. Double-click the `.exe`. If SmartScreen warns you, choose **More info ▸ Run anyway**.
-2. When Windows asks about network access, allow **Private networks**, so your e-reader can find the computer.
-3. Go to [Finish step 2](#finish-step-2).
-
-#### 2c. Linux
-
-1. Unzip the file and run `./discoread` in a terminal.
-2. Go to [Finish step 2](#finish-step-2).
+</details>
 
 #### Finish step 2
 
-The first time the helper starts, it asks for an optional **away-from-home address**. Press Return to skip it: you can add one later in [Step 4](#step-4-optional-reading-away-from-home). If Tailscale is running on the computer, the helper shows its Tailscale address here.
+The first time, the helper asks for an optional **away-from-home address**. Press Return to skip it: you can add one later in [Step 4](#step-4-optional-reading-away-from-home). If Tailscale Funnel is already on for DiscoRead, the helper shows its address, and Return uses it.
 
-**What does the helper window show?**
+**What does the helper show?**
 
-- **A 4-digit pairing code and an address:** pairing is open for 10 minutes. Keep the window open for now, because closing it stops your status. [Step 5](#step-5-optional-running-in-the-background) can run it without a window later. Go to [Step 3](#step-3-pair-them).
-- **"Port 7732 is already in use":** another copy of DiscoRead, or another program, is running. Close it, then open the helper again.
+- **A 4-digit pairing code and an address:** pairing is open for 10 minutes. Go to [Step 3](#step-3-pair-them). If the code ran out, run the installed helper with `-code` for a new one: the end of the install message shows the exact command.
+- **"DiscoRead is already open in another window"** or **"port 7732 is in use":** close the other DiscoRead window, or the program using that port, then run the line again.
 
 ### Step 3: Pair them
 
@@ -145,14 +139,14 @@ Make sure the e-reader is on the same Wi‑Fi as the computer.
 1. On the e-reader, open a book, then go to **Tools ▸ Discord status ▸ Connect to computer…**
 2. KOReader asks how to find your computer. **Which fits?**
    - **The e-reader is on the same Wi‑Fi as the computer:** choose **Search this Wi‑Fi**.
-   - **Search didn't find it:** choose **Type its IP address** and enter the address the helper window shows, such as `192.168.1.20`. This is common on Kindle, whose firewall blocks the search reply.
+   - **Search didn't find it:** choose **Type its IP address** and enter the address the helper shows, such as `192.168.1.20`. This is common on Kindle, whose firewall blocks the search reply.
    - **The e-reader and computer both run Tailscale:** choose **Type its Tailscale address** and enter the computer's Tailscale name or address, such as `my-mac` or `100.101.102.103`. This works from anywhere, so you can skip Step 4.
-3. Type the 4-digit code from the helper window.
+3. Type the 4-digit code the helper shows.
 4. KOReader asks for an optional **away-from-home address**. Press **Skip**, or enter one now (see [Step 4](#step-4-optional-reading-away-from-home)). If you gave the helper one in Step 2, or connected by Tailscale address, KOReader doesn't ask.
 
-**"Pairing isn't open"?** For safety, pairing is only open for 10 minutes after you open the helper, and closes once an e-reader pairs. Run the helper with `-code` to reopen it, or close and reopen the helper window.
+**"Pairing isn't open"?** For safety, pairing is only open for 10 minutes after you install or open the helper, and closes once an e-reader pairs. Run the installed helper with `-code` to reopen it (the install message shows the exact command), or close and reopen the helper window.
 
-**"DiscoRead is not answering"?** Check that the helper window is still open and shows a code, and that the e-reader and computer are on the same Wi‑Fi. On a Mac, check that `discoread` is allowed under **System Settings ▸ Network ▸ Firewall ▸ Options**.
+**"DiscoRead is not answering"?** Check that the helper is running (if you use a window, that it's still open), and that the e-reader and computer are on the same Wi‑Fi. On a Mac, check that `discoread` is allowed under **System Settings ▸ Network ▸ Firewall ▸ Options**.
 
 #### Finish step 3
 
@@ -199,7 +193,7 @@ Funnel gives the helper a public HTTPS address, so the e-reader needs no Tailsca
    ```
 
    The first time, Tailscale walks you through turning on HTTPS and Funnel for your account. It then shows your address, such as `https://my-mac.tail1234.ts.net`.
-3. Enter that `https://…ts.net` address as the away-from-home address.
+3. Run the [install line from Step 2](#step-2-start-the-helper-on-your-computer) again. The helper finds your Funnel address by itself: press Return to use it. Every e-reader you pair afterwards gets it automatically. For e-readers you've already paired, enter the same address in KOReader under **Tools ▸ Discord status ▸ Away-from-home address…**
 
 Go to [Step 5](#step-5-optional-running-in-the-background).
 
@@ -211,21 +205,17 @@ tailscale funnel --https=443 off
 
 ### Step 5 (optional): Running in the background
 
-While the helper runs in a window, closing that window stops your status.
+**Did you use the install line in Step 2?**
 
-**Do you want DiscoRead to run without a window, and start by itself when you log in?**
+- **Yes:** DiscoRead already runs in the background and starts by itself when you log in. You're done.
+- **No, I downloaded the file:** while the helper runs in a window, closing that window stops your status. To run it without a window instead, close the helper window, then run the downloaded helper once with `-install`:
+  - **Mac:** open **Terminal**, drag the `discoread` file into the window, type a space and `-install` after it, then press Return.
+  - **Windows:** open **Command Prompt**, drag the `.exe` into the window, type a space and `-install` after it, then press Enter.
+  - **Linux:** in the folder where you unzipped it, run `./discoread -install`.
 
-- **No:** you're done. Keep the helper window open while you read.
-- **Yes:** follow the steps below.
+  The helper copies itself to a permanent place, starts in the background, and shows your pairing code. You can delete the copy you downloaded.
 
-1. Close the helper window.
-2. Run the helper once with `-install`. **Which computer do you have?**
-   - **Mac:** open **Terminal** (in Applications ▸ Utilities). Drag the `discoread` file into the Terminal window, type a space and `-install` after it, then press Return.
-   - **Windows:** open **Command Prompt**. Drag the `.exe` into the window, type a space and `-install` after it, then press Enter.
-   - **Linux:** in the folder where you unzipped it, run `./discoread -install`.
-3. The helper copies itself to a permanent place, starts in the background, and shows your pairing code. You can close the window and delete the copy you downloaded.
-
-You're done. From now on, DiscoRead starts when you log in. It also restarts if it stops, except on Windows, and installs updates by itself.
+From then on, DiscoRead starts when you log in. It also restarts if it stops, except on Windows, and installs updates by itself.
 
 **Later on:**
 
@@ -255,7 +245,7 @@ To unpair every e-reader from the computer, run the helper once with `-forget-de
 Both parts update themselves from this repository's releases, betas included.
 
 - **Plugin:** once a day, when Wi‑Fi is already on, KOReader checks for a newer version and asks before updating. It downloads the new files, checks them, replaces the old ones, then offers to restart KOReader. To check now, go to **Tools ▸ Discord status ▸ Check for updates**. To stop the daily check, turn off **Check for updates automatically** in the same menu.
-- **Helper:** each time it starts in a window, it checks for a newer version and asks **Update now? [Y/n]**. It verifies the download against the release's checksums, replaces itself and restarts. To update on demand, run it with `-update`. When it [runs in the background](#step-5-optional-running-in-the-background), it installs updates by itself, checking once a day.
+- **Helper:** in the background, it installs updates by itself, checking once a day. Running the [install line](#step-2-start-the-helper-on-your-computer) again also updates it. In a window, each time it starts, it checks for a newer version and asks **Update now? [Y/n]**. It verifies the download against the release's checksums, replaces itself and restarts. To update on demand, run it with `-update`.
 
 Update both parts when you can. Your pairing and settings are kept.
 
