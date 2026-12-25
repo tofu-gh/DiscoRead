@@ -125,7 +125,7 @@ The helper then runs in a window, which has to stay open while you read. [Step 5
 
 #### Finish step 2
 
-The first time, the helper asks for an optional **away-from-home address**. Press Return to skip it: you can add one later in [Step 4](#step-4-optional-reading-away-from-home). If Tailscale Funnel is already on for DiscoRead, the helper shows its address, and Return uses it.
+The first time, the helper asks for an optional **away-from-home address**. Press Return to skip it: you can add one later in [Step 4](#step-4-optional-reading-away-from-home). If Tailscale is running on the computer, the helper first offers to turn on Funnel ([Step 4b](#4b-tailscale-funnel) explains what it does). No is the default, so you can just press Return.
 
 **What does the helper show?**
 
@@ -186,14 +186,11 @@ Funnel gives the helper a public HTTPS address, so the e-reader needs no Tailsca
 1. **Is the computer a Mac?**
    - **Yes:** Funnel needs the open-source version of Tailscale, not the App Store app. Install it with `brew install tailscale`, then sign in.
    - **No:** install Tailscale from [tailscale.com](https://tailscale.com/download) and sign in.
-2. Run this on the computer:
+2. Run the [install line from Step 2](#step-2-start-the-helper-on-your-computer) again. Because Tailscale is now running, the helper asks **Turn on Funnel for DiscoRead? [y/N]**. Type `y`.
+3. The first time, Tailscale shows a link to approve Funnel for your account. Open it, approve, and come back to the terminal.
+4. The helper shows your Funnel address, such as `https://my-mac.tail1234.ts.net`. Press Return to use it. Every e-reader you pair afterwards gets it automatically. For e-readers you've already paired, enter the same address in KOReader under **Tools ▸ Discord status ▸ Away-from-home address…**
 
-   ```sh
-   tailscale funnel --bg 7732
-   ```
-
-   The first time, Tailscale walks you through turning on HTTPS and Funnel for your account. It then shows your address, such as `https://my-mac.tail1234.ts.net`.
-3. Run the [install line from Step 2](#step-2-start-the-helper-on-your-computer) again. The helper finds your Funnel address by itself: press Return to use it. Every e-reader you pair afterwards gets it automatically. For e-readers you've already paired, enter the same address in KOReader under **Tools ▸ Discord status ▸ Away-from-home address…**
+To turn Funnel on yourself instead, run `tailscale funnel --bg 7732`, then run the install line again: the helper finds the address by itself.
 
 Go to [Step 5](#step-5-optional-running-in-the-background).
 

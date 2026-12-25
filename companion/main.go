@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bufio"
 	"flag"
 	"fmt"
 	"log"
@@ -128,11 +129,20 @@ func main() {
 
 	// In a terminal, ask for the optional away-from-home address: on first
 	// run, with -setup, and once when Funnel newly passes to this helper.
+	// With Tailscale running and no Funnel yet, first offer to turn it on;
+	// rerunning -install offers it again, as the README's Step 4b says.
 	if isInteractive() {
 		funnel := FunnelAddress(*port)
 		newFunnel := funnel != "" && funnel != cfg.Remote && funnel != cfg.Offered
-		if *setup || (!cfg.Asked && cfg.Remote == "") || newFunnel {
-			cfg.Remote = AskRemote(os.Stdin, os.Stdout, *port, TailscaleAddresses(), funnel)
+		ask := *setup || (!cfg.Asked && cfg.Remote == "") || newFunnel
+		stdin := bufio.NewReader(os.Stdin)
+		if funnel == "" && (ask || *install) && !strings.HasPrefix(cfg.Remote, "https://") && tailscaleRunning() {
+			if funnel = OfferFunnel(stdin, os.Stdout, *port); funnel != "" {
+				ask = true
+			}
+		}
+		if ask {
+			cfg.Remote = AskRemote(stdin, os.Stdout, *port, TailscaleAddresses(), funnel)
 			cfg.Asked = true
 			if funnel != "" {
 				cfg.Offered = funnel

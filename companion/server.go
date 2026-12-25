@@ -25,7 +25,7 @@ import (
 )
 
 const (
-	Version         = "0.1.7"
+	Version         = "0.1.8"
 	IdleTimeout     = 10 * time.Minute
 	maxPairFailures = 5
 	PairingWindow   = 10 * time.Minute

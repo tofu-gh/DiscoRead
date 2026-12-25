@@ -1,22 +1,17 @@
-Beta. One line installs the helper.
+Beta. Setup can turn on Tailscale Funnel for you.
 
 ### New
 
-- **One-line install** on the computer:
-  - **Mac or Linux**, in Terminal: `curl -fsSL https://raw.githubusercontent.com/tofu-gh/DiscoRead/main/install.sh | sh`
-  - **Windows**, in PowerShell: `irm https://raw.githubusercontent.com/tofu-gh/DiscoRead/main/install.ps1 | iex`
+- **Setup offers to turn on Funnel.** When Tailscale is running on the computer but Funnel isn't on yet, the helper asks **Turn on Funnel for DiscoRead? [y/N]**. Answer `y` and it runs Tailscale's own Funnel command, shows Tailscale's approval link the first time, and saves the new `https://…ts.net` address. No is the default, because Funnel gives the helper a public address.
+- **Adding Funnel later** is now: install Tailscale, then run the install line again. Rerunning it keeps any address you already saved if you answer no.
 
-  It downloads the newest helper, checks it against `SHA256SUMS.txt`, and sets it to run in the background at login. There's no Gatekeeper or SmartScreen warning to click through, and no window to keep open. Running it again updates DiscoRead and keeps your pairings.
-- **Finds your Funnel address by itself:** when Tailscale Funnel already passes to the helper, setup shows the `https://…ts.net` address and Return uses it. Turned Funnel on later? Run the install line again and it offers the address once.
-- **Reinstalling just works:** `-install` now replaces a copy already running in the background, with no `-uninstall` first.
-
-### Fixed
-
-- On Windows, `-uninstall` run from the installed helper no longer stops itself partway through.
+As in 0.1.7, one line installs or updates the helper:
+- **Mac or Linux**, in Terminal: `curl -fsSL https://raw.githubusercontent.com/tofu-gh/DiscoRead/main/install.sh | sh`
+- **Windows**, in PowerShell: `irm https://raw.githubusercontent.com/tofu-gh/DiscoRead/main/install.ps1 | iex`
 
 ### Updating
 
-From 0.1.3 or later, both parts offer this update themselves. The plugin only changes its version number, so updating the helper matters most.
+From 0.1.3 or later, both parts offer this update themselves. Only the helper changed; the plugin's version number goes up to match.
 
 ### Downloads
 
